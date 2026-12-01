@@ -1,0 +1,23 @@
+{
+  "network": "hederaTestnet",
+  "chainId": 296,
+  "vault": "0x13bdd96dE4534c1778102fBa0dA9ADac0b933DcA",
+  "agent": "0x7d08790561F25E431631C0B867b8D6f562E27e8b",
+  "owner": "0x7d08790561F25E431631C0B867b8D6f562E27e8b",
+  "router": "0x0000000000000000000000000000000000004b40",
+  "whbarToken": "0x0000000000000000000000000000000000003ad2",
+  "usdc": "0x0000000000000000000000000000000000001549",
+  "limits": {
+    "maxHbarPerTrade": "5000000000",
+    "maxStablePerTrade": "25000000",
+    "maxHbarPerDay": "15000000000",
+    "maxStablePerDay": "75000000",
+    "cooldown": "300",
+    "maxSlippageBps": "100"
+  },
+  "deployedAt": "2026-12-01T07:52:50.089Z",
+  "txs": {
+    "associate": "0x8bf31ec0535f8e5340f719ed676d2ebee1bcb67325eeb8cc8dd5c54ec608f938",
+    "fund": "0x576363c342ac0474c3bba148ba322728fd27ab1a3a9c244c7789e99ff69934a6"
+  }
+}

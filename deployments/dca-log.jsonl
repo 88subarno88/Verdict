@@ -1,0 +1,2 @@
+{"at":"2026-12-01T07:53:07.639Z","action":"dca:topup-usdc","amountIn":"20.0 HBAR","amountOut":"50.412671 USDC","quoted":"50.412671","tx":"0x5cc3bb1e029d95b2f498fa5b85e0264f66cf461967f8f1e2a160e4b097ddb481"}
+{"at":"2026-12-01T07:59:05.595Z","action":"dca:buy-hbar","amountIn":"5.0 USDC","amountOut":"1.97202182 HBAR","quoted":"1.97202182","tx":"0x009528d3abcf0acb4b0899386c9edc75fe0514e1783916eb7ad9b57e07801c6f"}
