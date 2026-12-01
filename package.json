@@ -1,0 +1,24 @@
+{
+  "name": "verdict",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Guarded DCA vault on Hedera testnet (pre-hackathon base for Verdict)",
+  "scripts": {
+    "build": "hardhat compile",
+    "test": "hardhat test",
+    "deploy:testnet": "hardhat run scripts/deploy.ts --network hederaTestnet",
+    "dca": "hardhat run scripts/dca.ts --network hederaTestnet"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^5.0.0",
+    "@types/node": "^26.6.11",
+    "dotenv": "^18.0.10",
+    "hardhat": "^2.30.0",
+    "ts-node": "^10.9.2",
+    "typescript": "~5.8"
+  },
+  "dependencies": {
+    "@openzeppelin/contracts": "^5.6.1"
+  }
+}
