@@ -6,6 +6,7 @@ coverage/
 .env
 deployments/*.local.json
 deployments/keeper-state.json
+runner/.llm-sandbox/
 
 # private notes (decision history, application text)
 notes/

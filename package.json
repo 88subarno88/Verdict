@@ -14,7 +14,9 @@
     "propose": "hardhat run scripts/propose.ts --network hederaTestnet",
     "keeper": "hardhat run runner/keeper.ts --network hederaTestnet",
     "typecheck": "tsc --noEmit -p .",
-    "set:policy": "hardhat run scripts/set-policy.ts --network hederaTestnet"
+    "set:policy": "hardhat run scripts/set-policy.ts --network hederaTestnet",
+    "agents:dry": "hardhat run scripts/agents-dryrun.ts --network hederaTestnet",
+    "status": "hardhat run scripts/status.ts --network hederaTestnet"
   },
   "license": "MIT",
   "devDependencies": {
@@ -27,6 +29,7 @@
   },
   "dependencies": {
     "@hashgraph/sdk": "^2.81.0",
-    "@openzeppelin/contracts": "^5.6.1"
+    "@openzeppelin/contracts": "^5.6.1",
+    "zod": "^4.6.7"
   }
 }
