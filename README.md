@@ -9,7 +9,7 @@ During ETHGlobal Agentic Markets this becomes **Verdict**: every consequential a
 | | Status |
 |---|---|
 | **Before (tag `pre-hackathon`)** | `GuardedVault.sol` (per-trade cap, rolling 24h cap, cooldown, slippage vs on-chain quote, pause, owner/agent roles, HTS association), 11 unit tests, deploy script, rule-based DCA keeper on SaucerSwap V1 testnet |
-| **During (Dec 3–10)** | **Dec 3:** [`VerdictMarket.sol`](contracts/VerdictMarket.sol) (propose → forecast → close → execute or refund → resolve → claim; calibration-weighted aggregation, confidence-scaled trade size, quadratic scoring-rule payouts, fast lane), [`ForecasterRegistry.sol`](contracts/ForecasterRegistry.sol) (Brier-skill calibration weights), [`PriceOracle.sol`](contracts/PriceOracle.sol), 13 new tests incl. the whale attack. _Next: keeper, HCS audit trail, Quant + Claude forecasters, dashboard…_ |
+| **During (Dec 3–10)** | **Dec 3:** [`VerdictMarket.sol`](contracts/VerdictMarket.sol) (propose → forecast → close → execute or refund → resolve → claim; calibration-weighted aggregation, confidence-scaled trade size, quadratic scoring-rule payouts, fast lane), [`ForecasterRegistry.sol`](contracts/ForecasterRegistry.sol) (Brier-skill calibration weights), [`PriceOracle.sol`](contracts/PriceOracle.sol), 13 new tests incl. the whale attack.<br>**Dec 4:** deployed to Hedera testnet and made the market the vault's agent; **new Hedera service: HCS audit trail** ([`runner/hcs.ts`](runner/hcs.ts)); keeper running the full life cycle ([`runner/keeper.ts`](runner/keeper.ts)); Quant forecaster (EWMA volatility + reflection-principle barrier probability, [`runner/forecasters/quant.ts`](runner/forecasters/quant.ts)) with 5 tests incl. a Monte Carlo check; first two markets settled end to end on testnet. _Next: Claude Strategist, Analyst and Contrarian; dashboard…_ |
 
 ## Live on Hedera testnet
 
@@ -22,6 +22,21 @@ During ETHGlobal Agentic Markets this becomes **Verdict**: every consequential a
 | DCA #2: bought 1.97 HBAR with 5 USDC on SaucerSwap | [tx](https://hashscan.io/testnet/transaction/0x009528d3abcf0acb4b0899386c9edc75fe0514e1783916eb7ad9b57e07801c6f) |
 
 Every keeper trade is listed in [`deployments/dca-log.jsonl`](deployments/dca-log.jsonl).
+
+### Verdict (deployed Dec 4)
+
+| | Link |
+|---|---|
+| VerdictMarket (the vault's agent) | [`0x1EdDdEdb317FAf77B8076107330670d4C9211b16`](https://hashscan.io/testnet/contract/0x1EdDdEdb317FAf77B8076107330670d4C9211b16) |
+| ForecasterRegistry | [`0x17C0a020B2adda4D6F1368158B5b8064D743c6e0`](https://hashscan.io/testnet/contract/0x17C0a020B2adda4D6F1368158B5b8064D743c6e0) |
+| PriceOracle | [`0x967ADf58e5c3b74f672a38797DdB50b93Fdc0C46`](https://hashscan.io/testnet/contract/0x967ADf58e5c3b74f672a38797DdB50b93Fdc0C46) |
+| **HCS audit topic** (every price sample, proposal, forecast, decision, swap, resolution, payout) | [`0.0.11714070`](https://hashscan.io/testnet/topic/0.0.11714070) |
+| Market #1: sell ≤30 HBAR. Quant p=0.97 → approved at 26.4 HBAR → swapped → within the 1% budget → paid | [swap](https://hashscan.io/testnet/transaction/0x5569693a7075ce10156dd6794d95c78609c323cf463cbe3a881fb853d5da2787) · [resolve](https://hashscan.io/testnet/transaction/0xb85df98ebbc6e5231e4106a80c1413449f50cffa83a56593c0ccbbb2b8fa851c) |
+| Market #2: buy with ≤5 USDC. Quant p=0.896 (HBAR exposure → 97%) → approved at only 2.91 USDC → swapped → within budget | [swap](https://hashscan.io/testnet/transaction/0xf2eff55e908613d6baa237537bd25a2bef231ca158dc3eae450bde2e80774f61) · [resolve](https://hashscan.io/testnet/transaction/0xdc8aff540676df7c4d645a302bafd2e84aee7421f8fd1ea194419ff73f0d04d0) |
+
+Every market step is also in [`deployments/verdict-log.jsonl`](deployments/verdict-log.jsonl) with its HCS sequence number.
+
+**Price oracle (disclosed trust):** the keeper reads HBAR/USD from CoinGecko, publishes each sample to the HCS topic, and cites the sequence number on-chain. Resolution uses the lowest HCS sample in the horizon, so anyone can recompute it from the mirror node. (Pyth is deployed on Hedera testnet, but its Hermes update service now needs an API key.)
 
 ## Quick start
 
