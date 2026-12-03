@@ -14,7 +14,15 @@ export type PricePoint = { t: number; p: number }; // unix seconds, USD per HBAR
 
 async function getJson(url: string, tries = 3): Promise<any> {
   for (let i = 0; ; i++) {
-    const r = await fetch(url, { headers: { accept: "application/json" } });
+    let r: Response;
+    try {
+      r = await fetch(url, { headers: { accept: "application/json" } });
+    } catch (e) {
+      // network blip (DNS, TLS): retry like a 5xx
+      if (i + 1 >= tries) throw e;
+      await new Promise((res) => setTimeout(res, 5_000 * (i + 1)));
+      continue;
+    }
     if (r.ok) return r.json();
     if (i + 1 >= tries || (r.status !== 429 && r.status < 500)) throw new Error(`price API ${r.status} for ${url}`);
     await new Promise((res) => setTimeout(res, 5_000 * (i + 1)));

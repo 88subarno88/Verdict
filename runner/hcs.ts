@@ -18,6 +18,7 @@ const MAX_BYTES = 1024;
 export type AuditKind =
   | "deploy"
   | "price"
+  | "strategy"
   | "proposal"
   | "forecast"
   | "decision"
@@ -33,9 +34,22 @@ export type Hcs = { client: Client; key: PrivateKey; accountId: string };
 /** Shorten free text (reasons) so a message stays under the HCS size limit. */
 export const clip = (s: string, n = 300) => (s.length <= n ? s : s.slice(0, n - 1) + "…");
 
+/** fetch with retries: network blips (DNS, TLS handshakes) happen on long runs. */
+async function mirrorFetch(url: string, tries = 4): Promise<Response> {
+  for (let i = 0; ; i++) {
+    try {
+      const r = await fetch(url);
+      if (r.status < 500 || i + 1 >= tries) return r;
+    } catch (e) {
+      if (i + 1 >= tries) throw e;
+    }
+    await new Promise((res) => setTimeout(res, 2_000 * (i + 1)));
+  }
+}
+
 /** Hedera account id (0.0.N) of an EVM address, from the mirror node. */
 export async function accountIdFor(evmAddress: string): Promise<string> {
-  const r = await fetch(`${MIRROR}/api/v1/accounts/${evmAddress}`);
+  const r = await mirrorFetch(`${MIRROR}/api/v1/accounts/${evmAddress}`);
   if (!r.ok) throw new Error(`mirror: no account for ${evmAddress} (${r.status})`);
   return (await r.json()).account;
 }
@@ -82,7 +96,7 @@ export async function readTopic(topicId: string, fromSec?: number, toSec?: numbe
   let url: string | null = `${MIRROR}/api/v1/topics/${topicId}/messages?${q}${filters.map((f) => "&" + f).join("")}`;
   const out: TopicEntry[] = [];
   while (url) {
-    const r = await fetch(url);
+    const r = await mirrorFetch(url);
     if (!r.ok) throw new Error(`mirror topic read failed: ${r.status}`);
     const page: any = await r.json();
     for (const m of page.messages ?? []) {
