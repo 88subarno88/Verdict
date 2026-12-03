@@ -1,43 +1,29 @@
 import { ethers, network } from "hardhat";
-import { GAS, loadVerdict, tinybar, usdc, hashscanTx, appendLog } from "./hedera";
-import { connectHcs, publish, clip } from "../runner/hcs";
+import { loadVerdict, hashscanTx } from "./hedera";
+import { connectHcs } from "../runner/hcs";
+import { proposeAction } from "../runner/proposals";
 
 /**
- * Manual proposal (until the Claude Strategist takes over).
+ * Manual proposal (the Claude Strategist uses the same path from the keeper).
  * Env: SIDE=sell|buy (sell = HBAR -> USDC), AMOUNT=30 (whole units of the input
- * token), SUBSIDY=1 (HBAR paid to accurate forecasters), REASON="...".
+ * token), SUBSIDY=1 (HBAR paid to accurate forecasters), REASON="...", BY=manual.
  */
 async function main() {
   if (network.name !== "hederaTestnet") throw new Error("Run with --network hederaTestnet");
   const dep = loadVerdict();
   const market = await ethers.getContractAt("VerdictMarket", dep.verdict.market);
-  const sell = (process.env.SIDE || "sell") === "sell";
-  const amount = process.env.AMOUNT || (sell ? "30" : "5");
-  const maxAmountIn = sell ? tinybar(amount) : usdc(amount);
-  const reason = clip(process.env.REASON || "manual test proposal", 400);
-  const proposal = { side: sell ? "sell" : "buy", amount, reason, by: "manual" };
-  const actionHash = ethers.id(JSON.stringify(proposal));
-
-  const tx = await market.propose(sell, maxAmountIn, actionHash, {
-    value: ethers.parseEther(process.env.SUBSIDY || "1"),
-    gasLimit: GAS.propose,
-  });
-  await tx.wait();
-  const id = await market.marketCount();
-  const m = await market.getMarket(id);
-
+  const side = (process.env.SIDE || "sell") === "sell" ? "sell" : "buy";
+  const amount = process.env.AMOUNT || (side === "sell" ? "30" : "5");
   const hcs = await connectHcs();
   try {
-    const seq = await publish(hcs, dep.verdict.topicId, {
-      k: "proposal",
-      id: Number(id),
-      ...proposal,
-      hash: actionHash,
-      closesAt: Number(m.closesAt),
-      tx: tx.hash,
-    });
-    appendLog("verdict-log", { k: "proposal", id: Number(id), ...proposal, tx: tx.hash, hcsSeq: seq });
-    console.log(`market #${id}: ${proposal.side} up to ${amount}`, hashscanTx(tx.hash), "HCS seq", seq);
+    const r = await proposeAction(
+      market,
+      hcs,
+      dep.verdict.topicId,
+      { side, amount, reason: process.env.REASON || "manual test proposal", by: process.env.BY || "manual" },
+      { subsidyHbar: process.env.SUBSIDY || "1" },
+    );
+    console.log(`market #${r.id}: ${side} up to ${amount}`, hashscanTx(r.tx), "HCS seq", r.seq);
   } finally {
     hcs.client.close();
   }
