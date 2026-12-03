@@ -96,7 +96,7 @@ Targets (decided Dec 3; three sponsors, the maximum): **Hedera** *Smartest DeFi 
 | Dec 2 (before noon) | Deploy base · run DCA a few times · README · user commits and tags `pre-hackathon` · **apply** |
 | Dec 3 | Sponsors decided (Hedera + Uniswap + Tachi) · VerdictMarket + Registry + tests ✅ |
 | Dec 4 | Oracle, keeper, execute/resolve/claim on testnet · Quant · HCS ✅ (oracle = CoinGecko via HCS; Pyth's Hermes needs a key) |
-| Dec 5 | `llm.ts`, Strategist, Analyst, Contrarian · **full loop live** |
+| Dec 5 | `llm.ts`, Strategist, Analyst, Contrarian · **full loop live** ✅ (quorum 2; Strategist gets an on-chain `whatIf` exposure table because the testnet pool is off-market) |
 | Dec 6 | Web: Floor, cards, Bet |
 | Dec 7 | Simulator (LLM sample overnight) · rehearse the attacks |
 | Dec 8 | Attestation signer + Uniswap v4 VerdictHook + Tachi vault (plugin if time) |

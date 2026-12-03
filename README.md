@@ -9,7 +9,7 @@ During ETHGlobal Agentic Markets this becomes **Verdict**: every consequential a
 | | Status |
 |---|---|
 | **Before (tag `pre-hackathon`)** | `GuardedVault.sol` (per-trade cap, rolling 24h cap, cooldown, slippage vs on-chain quote, pause, owner/agent roles, HTS association), 11 unit tests, deploy script, rule-based DCA keeper on SaucerSwap V1 testnet |
-| **During (Dec 3–10)** | **Dec 3:** [`VerdictMarket.sol`](contracts/VerdictMarket.sol) (propose → forecast → close → execute or refund → resolve → claim; calibration-weighted aggregation, confidence-scaled trade size, quadratic scoring-rule payouts, fast lane), [`ForecasterRegistry.sol`](contracts/ForecasterRegistry.sol) (Brier-skill calibration weights), [`PriceOracle.sol`](contracts/PriceOracle.sol), 13 new tests incl. the whale attack.<br>**Dec 4:** deployed to Hedera testnet and made the market the vault's agent; **new Hedera service: HCS audit trail** ([`runner/hcs.ts`](runner/hcs.ts)); keeper running the full life cycle ([`runner/keeper.ts`](runner/keeper.ts)); Quant forecaster (EWMA volatility + reflection-principle barrier probability, [`runner/forecasters/quant.ts`](runner/forecasters/quant.ts)) with 5 tests incl. a Monte Carlo check; first two markets settled end to end on testnet. _Next: Claude Strategist, Analyst and Contrarian; dashboard…_ |
+| **During (Dec 3–10)** | **Dec 3:** [`VerdictMarket.sol`](contracts/VerdictMarket.sol) (propose → forecast → close → execute or refund → resolve → claim; calibration-weighted aggregation, confidence-scaled trade size, quadratic scoring-rule payouts, fast lane), [`ForecasterRegistry.sol`](contracts/ForecasterRegistry.sol) (Brier-skill calibration weights), [`PriceOracle.sol`](contracts/PriceOracle.sol), 13 new tests incl. the whale attack.<br>**Dec 4:** deployed to Hedera testnet and made the market the vault's agent; **new Hedera service: HCS audit trail** ([`runner/hcs.ts`](runner/hcs.ts)); keeper running the full life cycle ([`runner/keeper.ts`](runner/keeper.ts)); Quant forecaster (EWMA volatility + reflection-principle barrier probability, [`runner/forecasters/quant.ts`](runner/forecasters/quant.ts)) with 5 tests incl. a Monte Carlo check; first two markets settled end to end on testnet.<br>**Dec 5:** Claude agents through Claude Code headless ([`runner/llm.ts`](runner/llm.ts): no tools, no MCP, untrusted text only on stdin, zod-validated, cached, hourly budget; 4 tests). **Strategist** (Sonnet, [`runner/strategist.ts`](runner/strategist.ts)) proposes trades under the owner's mandate; **Analyst** and **Contrarian** (Haiku, [`runner/forecasters/claude.ts`](runner/forecasters/claude.ts)) forecast next to the Quant, and the Contrarian stress-tests the forecasts already placed. Proposal text is checked against the on-chain `actionHash` ([`runner/proposals.ts`](runner/proposals.ts)). Quorum raised to 2 forecasters; the loop runs live. _Next: dashboard…_ |
 
 ## Live on Hedera testnet
 
@@ -33,10 +33,28 @@ Every keeper trade is listed in [`deployments/dca-log.jsonl`](deployments/dca-lo
 | **HCS audit topic** (every price sample, proposal, forecast, decision, swap, resolution, payout) | [`0.0.11714070`](https://hashscan.io/testnet/topic/0.0.11714070) |
 | Market #1: sell ≤30 HBAR. Quant p=0.97 → approved at 26.4 HBAR → swapped → within the 1% budget → paid | [swap](https://hashscan.io/testnet/transaction/0x5569693a7075ce10156dd6794d95c78609c323cf463cbe3a881fb853d5da2787) · [resolve](https://hashscan.io/testnet/transaction/0xb85df98ebbc6e5231e4106a80c1413449f50cffa83a56593c0ccbbb2b8fa851c) |
 | Market #2: buy with ≤5 USDC. Quant p=0.896 (HBAR exposure → 97%) → approved at only 2.91 USDC → swapped → within budget | [swap](https://hashscan.io/testnet/transaction/0xf2eff55e908613d6baa237537bd25a2bef231ca158dc3eae450bde2e80774f61) · [resolve](https://hashscan.io/testnet/transaction/0xdc8aff540676df7c4d645a302bafd2e84aee7421f8fd1ea194419ff73f0d04d0) |
+| Market #3, the first proposed by Claude: the Strategist (Sonnet) proposed buying with ≤8 USDC to move HBAR exposure from 30.7% toward its 40% target. Quant 0.917, Analyst 0.90, Contrarian 0.88 → P = 0.911 → approved at 5.16 USDC → 2.04 HBAR | [proposal](https://hashscan.io/testnet/transaction/0x80a8373cda3862cf366efb55faedfc958ced3c81593b999327b3f269f62ae9be) · [swap](https://hashscan.io/testnet/transaction/0xa9b8be0255946439fae673c567d2e5fb38f9f541fc4898f312e127da1d8fe435) |
 
 Every market step is also in [`deployments/verdict-log.jsonl`](deployments/verdict-log.jsonl) with its HCS sequence number.
 
 **Price oracle (disclosed trust):** the keeper reads HBAR/USD from CoinGecko, publishes each sample to the HCS topic, and cites the sequence number on-chain. Resolution uses the lowest HCS sample in the horizon, so anyone can recompute it from the mirror node. (Pyth is deployed on Hedera testnet, but its Hermes update service now needs an API key.)
+
+### The agents
+
+| Agent | Model | Role |
+|---|---|---|
+| Strategist | Claude Sonnet | Proposes buy / sell / hold under the owner's mandate. Picks only direction, maximum size and reason: the question, threshold and risk budget are the owner's policy. Sizes come from on-chain quotes (`whatIf`), and code clamps them to the vault's caps. |
+| Quant | none (maths) | EWMA volatility and a reflection-principle barrier probability. |
+| Analyst | Claude Haiku | Independent forecast from the same facts (volatility, trend, range, breaking fall in sigmas). |
+| Contrarian | Claude Haiku | Sees the forecasts already placed and stress-tests them; paid by the same Brier rule, so disagreeing without cause costs it money. |
+
+LLM: Claude through Claude Code in headless mode (pluggable adapter in [`runner/llm.ts`](runner/llm.ts)). The model runs with **no tools and no MCP servers**, from an empty folder, with the prompt on stdin. An injected instruction in a proposal can therefore move at most that model's own forecast, which the Quant, the other forecasters and the calibration weights outvote.
+
+```bash
+npm run agents:dry                                   # all four agents on the live vault, no transactions
+SIDE=buy AMOUNT=20 REASON="..." npm run agents:dry   # judge a given proposal
+STRATEGIST_MINUTES=30 npm run keeper                 # full live loop: Claude proposes, the market decides
+```
 
 ## Quick start
 
