@@ -5,3 +5,6 @@ typechain-types/
 coverage/
 .env
 deployments/*.local.json
+
+# private notes (decision history, application text)
+notes/

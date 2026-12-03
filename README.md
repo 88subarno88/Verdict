@@ -9,7 +9,7 @@ During ETHGlobal Agentic Markets this becomes **Verdict**: every consequential a
 | | Status |
 |---|---|
 | **Before (tag `pre-hackathon`)** | `GuardedVault.sol` (per-trade cap, rolling 24h cap, cooldown, slippage vs on-chain quote, pause, owner/agent roles, HTS association), 11 unit tests, deploy script, rule-based DCA keeper on SaucerSwap V1 testnet |
-| **During (Dec 3–10)** | _to be filled: VerdictMarket, ForecasterRegistry, oracle, AI forecasters, HCS audit trail, dashboard…_ |
+| **During (Dec 3–10)** | **Dec 3:** [`VerdictMarket.sol`](contracts/VerdictMarket.sol) (propose → forecast → close → execute or refund → resolve → claim; calibration-weighted aggregation, confidence-scaled trade size, quadratic scoring-rule payouts, fast lane), [`ForecasterRegistry.sol`](contracts/ForecasterRegistry.sol) (Brier-skill calibration weights), [`PriceOracle.sol`](contracts/PriceOracle.sol), 13 new tests incl. the whale attack. _Next: keeper, HCS audit trail, Quant + Claude forecasters, dashboard…_ |
 
 ## Live on Hedera testnet
 
