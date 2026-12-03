@@ -7,7 +7,14 @@
     "build": "hardhat compile",
     "test": "hardhat test",
     "deploy:testnet": "hardhat run scripts/deploy.ts --network hederaTestnet",
-    "dca": "hardhat run scripts/dca.ts --network hederaTestnet"
+    "dca": "hardhat run scripts/dca.ts --network hederaTestnet",
+    "deploy:verdict": "hardhat run scripts/deploy-verdict.ts --network hederaTestnet",
+    "fund:agents": "hardhat run scripts/fund-agents.ts --network hederaTestnet",
+    "vault:withdraw": "hardhat run scripts/vault-withdraw.ts --network hederaTestnet",
+    "propose": "hardhat run scripts/propose.ts --network hederaTestnet",
+    "keeper": "hardhat run runner/keeper.ts --network hederaTestnet",
+    "typecheck": "tsc --noEmit -p .",
+    "set:policy": "hardhat run scripts/set-policy.ts --network hederaTestnet"
   },
   "license": "MIT",
   "devDependencies": {
@@ -19,6 +26,7 @@
     "typescript": "~5.8"
   },
   "dependencies": {
+    "@hashgraph/sdk": "^2.81.0",
     "@openzeppelin/contracts": "^5.6.1"
   }
 }
