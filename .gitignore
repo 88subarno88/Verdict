@@ -8,3 +8,4 @@ deployments/*.local.json
 
 # private notes (decision history, application text)
 notes/
+CLAUDE.md
