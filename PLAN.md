@@ -6,7 +6,7 @@
 > that confidence. Wrong forecasters lose their stake, and every step is recorded on Hedera.
 
 Event: ETHGlobal Agentic Markets, async, Dec 3–10 2026. Applications close Dec 2, 12:00pm.
-Targets: Hedera *Smartest DeFi Agent* ($7k), *Built on Hedera* (Continuity, shared $1k), Tachi ($1.75k), plus ENS **or** Uniswap (decide Dec 3). Max 3 sponsor SDKs.
+Targets (decided Dec 3; three sponsors, the maximum): **Hedera** *Smartest DeFi Agent* ($7k) + *Built on Hedera* (Continuity, shared $1k); **Uniswap** *Build with Uniswap*, Continuity-only ($2k, two $1k winners); **Tachi** ($1.75k). ENS dropped: it needs ENSv2 names and a live demo link, and isn't core to Verdict.
 
 ## 0. Open risks (settle first)
 - [ ] Hedera/ETHGlobal Discord: can a Continuity entry win Smartest DeFi Agent and Tachi? If no, or no answer by the deadline → apply as a **normal** project.
@@ -35,7 +35,8 @@ Targets: Hedera *Smartest DeFi Agent* ($7k), *Built on Hedera* (Continuity, shar
         │                         ▲
    ForecasterRegistry        PriceOracle (Pyth on Hedera if a testnet feed exists,
    (calibration)               else a signed reporter + HCS; disclosed)
-                 └──signed Verdict attestation──▶ Tachi (Signet EVM) VerdictGatedVault
+                 └──signed Verdict attestation──┬─▶ Tachi (Signet EVM) VerdictGatedVault
+                                                └─▶ Uniswap v4 VerdictHook (testnet)
    Web (Next.js): Trading Floor · decision cards · Bet · Simulator
 ```
 
@@ -81,23 +82,24 @@ Targets: Hedera *Smartest DeFi Agent* ($7k), *Built on Hedera* (Continuity, shar
 
 **COULD:**
 10. A `verdictPlugin()` for Hedera Agent Kit v4.
-11. Tachi: a VerdictGatedVault that verifies ECDSA attestations `(marketId, actionHash, size, expiry)` and shows one allowed and one rejected action.
-12. ENS subnames for forecasters, with calibration in text records.
+11. **Shared attestation:** after a market approves, the keeper signs `(marketId, actionHash, size, expiry, chainId, consumer)` with ECDSA. One verifier library is used by both 12 and 13.
+12. **Uniswap:** a v4 hook `VerdictHook` on a Uniswap v4 testnet. An agent's swap through the hooked pool passes only with a valid attestation in `hookData`, and the swap size must be ≤ the approved size. Show an allowed swap and a rejected one. Also needs `FEEDBACK.md` + the Uniswap feedback form, and the README pointing to the hook's lines.
+13. **Tachi:** a VerdictGatedVault on Signet that accepts actions only with a valid attestation; show one allowed and one rejected (bad signature, expired, or BLOCKED verdict).
 13. ERC-8004/HCS-14 identity; a lessons-learned loop.
 
-**Cut order if behind:** ENS → Tachi → plugin. Never cut the full loop, the decision cards or the injection demo.
+**Cut order if behind:** plugin → Tachi → Uniswap. Sponsor prizes are kept over the plugin. Never cut the full loop, the decision cards or the injection demo.
 
 ## 5. Timeline
 | Day | Work |
 |---|---|
 | Dec 1 | Discord question · repo · GuardedVault + tests ✅ · SaucerSwap check ✅ · get a testnet account |
 | Dec 2 (before noon) | Deploy base · run DCA a few times · README · user commits and tags `pre-hackathon` · **apply** |
-| Dec 3 | Read the ENS/Uniswap details · VerdictMarket + Registry + tests |
+| Dec 3 | Sponsors decided (Hedera + Uniswap + Tachi) · VerdictMarket + Registry + tests ✅ |
 | Dec 4 | Oracle, keeper, execute/resolve/claim on testnet · Quant · HCS |
 | Dec 5 | `llm.ts`, Strategist, Analyst, Contrarian · **full loop live** |
 | Dec 6 | Web: Floor, cards, Bet |
 | Dec 7 | Simulator (LLM sample overnight) · rehearse the attacks |
-| Dec 8 | Plugin + Tachi |
+| Dec 8 | Attestation signer + Uniswap v4 VerdictHook + Tachi vault (plugin if time) |
 | Dec 9 | SEED finale; bug fixes only |
 | Dec 10 | Video, README, submit early |
 
@@ -107,7 +109,7 @@ Targets: Hedera *Smartest DeFi Agent* ($7k), *Built on Hedera* (Continuity, shar
 3. Injection attack blocked, with the reason; then the whale attack.
 4. Settlement and calibration update on HCS.
 5. Simulator chart, including money missed.
-6. `verdictPlugin()` one-liner and the Tachi reject.
+6. The same verdict travels: the Uniswap hook and the Tachi vault each accept an approved action and reject an unapproved one.
 
 ## 7. Known limits (disclose them)
 - Trusted pieces: the oracle reporter, the keeper and the attestation signer.
