@@ -20,7 +20,10 @@
     "web:export": "ts-node scripts/export-web.ts",
     "web": "npm --prefix web run dev",
     "web:build": "npm --prefix web run build",
-    "guest:bet": "hardhat run scripts/guest-bet.ts --network hederaTestnet"
+    "guest:bet": "hardhat run scripts/guest-bet.ts --network hederaTestnet",
+    "redteam": "hardhat run scripts/redteam.ts --network hederaTestnet",
+    "set:prior": "hardhat run scripts/set-prior.ts --network hederaTestnet",
+    "simulate": "ts-node scripts/simulate.ts"
   },
   "license": "MIT",
   "devDependencies": {
