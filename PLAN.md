@@ -98,7 +98,7 @@ Targets (decided Dec 3; three sponsors, the maximum): **Hedera** *Smartest DeFi 
 | Dec 4 | Oracle, keeper, execute/resolve/claim on testnet · Quant · HCS ✅ (oracle = CoinGecko via HCS; Pyth's Hermes needs a key) |
 | Dec 5 | `llm.ts`, Strategist, Analyst, Contrarian · **full loop live** ✅ (quorum 2; Strategist gets an on-chain `whatIf` exposure table because the testnet pool is off-market) |
 | Dec 6 | Web: Floor, cards, Bet ✅ (built Dec 4: static Vite + React in `web/`, reads mirror node + Hashio directly) |
-| Dec 7 | Simulator (LLM sample overnight) · rehearse the attacks |
+| Dec 7 | Simulator (LLM sample overnight) · rehearse the attacks ✅ (built Dec 4) |
 | Dec 8 | Attestation signer + Uniswap v4 VerdictHook + Tachi vault (plugin if time) |
 | Dec 9 | SEED finale; bug fixes only |
 | Dec 10 | Video, README, submit early |
