@@ -107,6 +107,31 @@ cd web && npm install && npm run dev    # http://localhost:5173
 
 The page is static. It reads the HCS topic from the Hedera mirror node and the contracts over the Hashio JSON-RPC relay, both straight from the browser, and recomputes the settlement maths ([`web/src/lib/payout.ts`](web/src/lib/payout.ts)) to show each forecaster's result. It needs no server and no keys, and it cannot trigger an LLM. Betting uses any EVM wallet on Hedera testnet (chain 296; the page adds the network). To bet from the command line as an ordinary (non-house) address, run `P=70 STAKE=2 npm run guest:bet`; `CLAIM=1 ID=<n> npm run guest:bet` claims.
 
+## The same verdict on other chains: Uniswap v4 and Tachi
+
+A market's decision is useful beyond Hedera only if other venues can check it. After a market is approved, the keeper's **attester** key signs an EIP-712 `Verdict`: market id, `actionHash`, side, approved size, expiry and agent. Each signature is valid for one chain and one consumer contract. Consumers verify it on-chain with one shared contract and refuse anything else.
+
+| Piece | Where |
+|---|---|
+| Signer: refuses any market that was not approved; rescales the size to the consumer's token | [`runner/attest.ts` `verdictFromMarket` (L81-L109)](runner/attest.ts#L81-L109), [`signVerdict` (L42)](runner/attest.ts#L42) |
+| Shared verifier: signature, expiry, side, agent, size; spending tracked per market (no replay, no splitting past the size) | [`contracts/attest/VerdictGate.sol` `_useVerdict` (L77-L88)](contracts/attest/VerdictGate.sol#L77-L88) |
+| **Uniswap v4 hook**: `beforeSwap` decodes `hookData = (Verdict, signature)` and gates the swap | [`contracts/uniswap/VerdictHook.sol` `beforeSwap` (L60-L75)](contracts/uniswap/VerdictHook.sol#L60-L75); permissions [L39](contracts/uniswap/VerdictHook.sol#L39) |
+| Hook address mined for the `beforeSwap` flag, pool on Uniswap's PoolManager, swaps through Uniswap's PoolSwapTest | [`scripts/uniswap-demo.ts`](scripts/uniswap-demo.ts#L67-L87), [`runner/v4.ts`](runner/v4.ts) |
+| **Tachi** (EVM on Bitcoin signet): a vault whose agent can trade only with a Verdict | [`contracts/tachi/VerdictGatedVault.sol` `trade` (L30-L40)](contracts/tachi/VerdictGatedVault.sol#L30-L40), [`scripts/tachi-demo.ts`](scripts/tachi-demo.ts), [`runner/tachi.ts`](runner/tachi.ts) |
+| Tests: 7 cases on a real local v4 PoolManager plus the vault (allowed, replay, forged, wrong chain, wrong side, wrong agent, expired, exact-output) | [`test/VerdictGate.test.ts`](test/VerdictGate.test.ts) |
+
+The hook binds the agent to `tx.origin`, because the router is `msg.sender` inside a hook. [FEEDBACK.md](FEEDBACK.md) covers this and the other notes from building on v4.
+
+**A blocked market gets no signature.** Market #7 (an operator's maximum 25 USDC buy into a falling market, taking exposure from 31% to 86%) was blocked on Hedera at P 68.5% (Quant 68.1%, Analyst 68%, Contrarian 70%). The signer refuses it, so no consumer will accept that trade. [proposal](https://hashscan.io/testnet/transaction/0xdcf51196bc7dabe9ef24bf282b865a94c86b99b4e7cfd4431fa8beccd64c93d1)
+
+```bash
+npm run uniswap:demo                       # Unichain Sepolia: deploy once, then 1 allowed swap + 2 rejected (ID=<market>)
+npm run tachi:demo                         # Tachi signet: key, EVM address, sats
+STEP=deploy npm run tachi:demo && STEP=demo npm run tachi:demo
+```
+
+_Live runs: pending testnet gas (see below)._
+
 ## Quick start
 
 ```bash
