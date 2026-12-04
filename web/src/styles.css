@@ -244,3 +244,10 @@ footer li { margin-bottom: 3px; }
   footer { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
+
+/* backtest */
+.tbl { border-collapse: collapse; }
+.tbl th { color: var(--muted); font-weight: 500; text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.tbl td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: right; }
+.tbl td:first-child, .tbl th:first-child { text-align: left; padding-left: 0; }
+@media (max-width: 720px) { .bt-stats { grid-template-columns: 1fr !important; } }

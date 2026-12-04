@@ -10,6 +10,7 @@ import { PriceChart } from "./components/PriceChart";
 import { BetPanel } from "./components/BetPanel";
 import { Leaderboard } from "./components/Leaderboard";
 import { AgentFeed, AuditFeed } from "./components/Feeds";
+import { Backtest } from "./components/Backtest";
 
 function Logo() {
   return (
@@ -194,6 +195,15 @@ export default function App() {
             </div>
             <div className="panel-b">
               <PriceChart entries={d.entries} markets={d.markets} now={now} />
+            </div>
+          </section>
+
+          <section className="panel" aria-labelledby="bt-h">
+            <div className="panel-h">
+              <h3 id="bt-h">Backtest: would the gate have helped?</h3>
+            </div>
+            <div className="panel-b">
+              <Backtest />
             </div>
           </section>
 
