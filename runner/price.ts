@@ -43,6 +43,26 @@ export async function history(days = 1): Promise<PricePoint[]> {
   return (d.prices as [number, number][]).map(([ms, p]) => ({ t: Math.floor(ms / 1000), p }));
 }
 
+/**
+ * HBAR/USD points between two unix times. CoinGecko returns 5-minute points for
+ * ranges up to a day (hourly beyond), which is how the keeper fills gaps in its
+ * own HCS samples (e.g. if the runner was offline during part of a horizon).
+ */
+export async function historyRange(fromSec: number, toSec: number): Promise<PricePoint[]> {
+  const d = await getJson(`${CG}/coins/${COIN}/market_chart/range?vs_currency=usd&from=${fromSec}&to=${toSec}`);
+  return (d.prices as [number, number][])
+    .map(([ms, p]) => ({ t: Math.floor(ms / 1000), p }))
+    .filter((x) => x.t >= fromSec && x.t <= toSec);
+}
+
+/** Intervals of [start, end] longer than maxGap seconds that contain no sample. */
+export function coverageGaps(start: number, end: number, times: number[], maxGap: number): [number, number][] {
+  const ts = [start, ...times.filter((t) => t > start && t < end).sort((a, b) => a - b), end];
+  const out: [number, number][] = [];
+  for (let i = 1; i < ts.length; i++) if (ts[i] - ts[i - 1] > maxGap) out.push([Math.floor(ts[i - 1]), Math.ceil(ts[i])]);
+  return out;
+}
+
 /** Oracle units: USDC (6 dp) per whole HBAR. */
 export const toOraclePrice = (usd: number) => BigInt(Math.round(usd * 1e6));
 export const fromOraclePrice = (units: bigint) => Number(units) / 1e6;

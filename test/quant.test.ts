@@ -81,3 +81,14 @@ describe("Quant forecaster", () => {
     expect(afterTrade(vault, true, 50, 120)).to.deep.equal({ hbar: 550, stable: 140 });
   });
 });
+
+describe("price coverage", () => {
+  it("finds the parts of a horizon with no HCS price sample", async () => {
+    const { coverageGaps } = await import("../runner/price");
+    // samples every 2 min, then the runner stops 10 min before the end of the hour
+    const times = Array.from({ length: 25 }, (_, i) => 1000 + 120 * (i + 1));
+    expect(coverageGaps(1000, 4600, times, 360)).to.deep.equal([[4000, 4600]]);
+    expect(coverageGaps(1000, 4600, [...times, 4300, 4500], 360)).to.deep.equal([]);
+    expect(coverageGaps(1000, 4600, [], 360)).to.deep.equal([[1000, 4600]]);
+  });
+});

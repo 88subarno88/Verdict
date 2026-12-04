@@ -18,6 +18,7 @@ const MAX_BYTES = 1024;
 export type AuditKind =
   | "deploy"
   | "price"
+  | "backfill"
   | "strategy"
   | "proposal"
   | "forecast"

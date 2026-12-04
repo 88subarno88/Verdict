@@ -21,7 +21,7 @@ import path from "node:path";
 import { ethers, network } from "hardhat";
 import { GAS, loadVerdict, appendLog, hashscanTx, tinybar, usdc as usdcUnits } from "../scripts/hedera";
 import { connectHcs, publish, readTopic, clip, type Hcs, type AuditMessage } from "./hcs";
-import { spotUsd, history, toOraclePrice, fromOraclePrice, type PricePoint } from "./price";
+import { spotUsd, history, historyRange, coverageGaps, toOraclePrice, fromOraclePrice, type PricePoint } from "./price";
 import { quantForecast, exposureOf } from "./forecasters/quant";
 import { analystForecast, contrarianForecast, type OtherForecast } from "./forecasters/claude";
 import { strategize, loadNews, whatIf, type StrategyInput } from "./strategist";
@@ -415,7 +415,31 @@ class Keeper {
       if (p > 0n && p < minPrice) minPrice = p;
     }
     const seqFrom = samples[0]?.seq ?? 0;
-    const seqTo = samples.at(-1)?.seq ?? 0;
+    let seqTo = samples.at(-1)?.seq ?? 0;
+
+    // If the runner was offline during part of the horizon, fill the gaps from
+    // CoinGecko's 5-minute history and publish what was used, so the resolution
+    // never silently rests on a partial window.
+    const gaps = coverageGaps(start, due, samples.map((s) => s.at), Math.max(3 * SAMPLE, 360));
+    let backfill: { seq: number; n: number; gapSec: number } | null = null;
+    if (gaps.length > 0) {
+      const pts = (await historyRange(start, due)).filter((x) => gaps.some(([a, b]) => x.t > a && x.t < b));
+      const gapSec = gaps.reduce((acc, [a, b]) => acc + (b - a), 0);
+      const seq = await this.audit({
+        k: "backfill",
+        id,
+        src: "coingecko-range",
+        gaps,
+        pts: pts.slice(0, 24).map((x) => [x.t, Number(toOraclePrice(x.p))]),
+      });
+      for (const x of pts) {
+        const p = toOraclePrice(x.p);
+        if (p > 0n && p < minPrice) minPrice = p;
+      }
+      seqTo = seq;
+      backfill = { seq, n: pts.length, gapSec };
+      log(`#${id} HCS samples miss ${gapSec}s of the horizon; backfilled ${pts.length} points (HCS #${seq})`);
+    }
     const tx = await this.market.resolve(id, minPrice, seqFrom, seqTo, { gasLimit: GAS.resolve });
     await tx.wait();
     const out = await this.market.getOutcome(id);
@@ -429,6 +453,7 @@ class Keeper {
         samples: samples.length,
         seqFrom,
         seqTo,
+        ...(backfill ? { backfillSeq: backfill.seq, backfillPts: backfill.n, gapSec: backfill.gapSec } : {}),
       },
       tx.hash,
     );
