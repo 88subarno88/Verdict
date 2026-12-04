@@ -16,7 +16,11 @@
     "typecheck": "tsc --noEmit -p .",
     "set:policy": "hardhat run scripts/set-policy.ts --network hederaTestnet",
     "agents:dry": "hardhat run scripts/agents-dryrun.ts --network hederaTestnet",
-    "status": "hardhat run scripts/status.ts --network hederaTestnet"
+    "status": "hardhat run scripts/status.ts --network hederaTestnet",
+    "web:export": "ts-node scripts/export-web.ts",
+    "web": "npm --prefix web run dev",
+    "web:build": "npm --prefix web run build",
+    "guest:bet": "hardhat run scripts/guest-bet.ts --network hederaTestnet"
   },
   "license": "MIT",
   "devDependencies": {
