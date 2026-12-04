@@ -5,6 +5,7 @@ import { GAS, loadVerdict, hashscanTx } from "./hedera";
  * Owner-only: change fields of the market policy (applies to markets proposed afterwards;
  * open markets keep the policy they were proposed under).
  * Env (any subset): THRESHOLD_BPS MAX_DD_BPS K_BPS MIN_FORECASTERS WINDOW HORIZON EXEC_WINDOW
+ *   INFLUENCE_CAP (HBAR counted towards P per forecaster)
  */
 async function main() {
   if (network.name !== "hederaTestnet") throw new Error("Run with --network hederaTestnet");
@@ -24,7 +25,7 @@ async function main() {
     maxPriceAge: Number(cur.maxPriceAge),
     minStake: cur.minStake,
     minTotalStake: cur.minTotalStake,
-    influenceCap: cur.influenceCap,
+    influenceCap: process.env.INFLUENCE_CAP ? ethers.parseUnits(process.env.INFLUENCE_CAP, 8) : cur.influenceCap,
     fastLaneHbar: cur.fastLaneHbar,
     fastLaneStable: cur.fastLaneStable,
   };
@@ -32,7 +33,7 @@ async function main() {
   await tx.wait();
   console.log("policy set", hashscanTx(tx.hash));
   console.log(
-    `θ=${next.thresholdBps / 100}% maxDD=${next.maxDrawdownBps / 100}% horizon=${next.horizon}s window=${next.forecastWindow}s minForecasters=${next.minForecasters}`,
+    `θ=${next.thresholdBps / 100}% maxDD=${next.maxDrawdownBps / 100}% horizon=${next.horizon}s window=${next.forecastWindow}s minForecasters=${next.minForecasters} influenceCap=${Number(next.influenceCap) / 1e8} HBAR`,
   );
 }
 

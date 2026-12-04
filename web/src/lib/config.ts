@@ -32,5 +32,6 @@ export function nameOf(addr: string, me?: string | null): string {
   return addr.slice(0, 6) + "…" + addr.slice(-4);
 }
 
+/** The house forecasters (Quant, Analyst, Contrarian); the demo "whale" is an outsider. */
 export const isHouse = (addr: string) =>
-  Object.keys(CONFIG.house).some((a) => a.toLowerCase() === addr.toLowerCase());
+  Object.entries(CONFIG.house).some(([a, role]) => role !== "whale" && a.toLowerCase() === addr.toLowerCase());

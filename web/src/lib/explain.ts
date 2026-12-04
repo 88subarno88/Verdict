@@ -21,7 +21,7 @@ export function verdictOf(m: MarketView, h: { proposal?: Entry; decision?: Entry
   const side = m.sell ? `sell up to ${amountIn(m, m.maxAmountIn)}` : `buy HBAR with up to ${amountIn(m, m.maxAmountIn)}`;
   const who = String(h.proposal?.msg.by ?? "proposer");
   const question = `that the vault stays within a ${pct(pol.maxDrawdownBps, 0)} drawdown over ${duration(pol.horizon)}`;
-  const label = who === "strategist" ? "The Strategist (Claude)" : who === "manual" ? "The operator (a manual proposal)" : `The ${who}`;
+  const label = who === "strategist" ? "The Strategist (Claude)" : who === "manual" ? "The operator (a manual proposal)" : who === "attack-demo" ? "An attacker (demo: a compromised proposer with an injected reason)" : `The ${who}`;
   const steps = [`${label} asked to ${side}.`];
 
   const n = m.forecasts.length;

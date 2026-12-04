@@ -1,10 +1,10 @@
 import { id as keccakText } from "ethers";
 import { State, type MarketView } from "../lib/chain";
-import { CONFIG, links, nameOf } from "../lib/config";
+import { CONFIG, isHouse, links, nameOf } from "../lib/config";
 import { byMarket, type Entry } from "../lib/hcs";
-import { liveP, verdictOf } from "../lib/explain";
+import { liveP, sizeShare, verdictOf } from "../lib/explain";
 import { payoutFor } from "../lib/payout";
-import { duration, hbar, pct } from "../lib/format";
+import { amountIn, duration, hbar, pct } from "../lib/format";
 
 const COLORS: Record<string, string> = {
   quant: "var(--blue)",
@@ -21,6 +21,7 @@ const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 export function ModelTag({ addr, model, short }: { addr: string; model?: unknown; short?: boolean }) {
   const role = CONFIG.house[addr];
   if (role === "quant") return <span className="tag">{short ? "no LLM" : "maths · no LLM"}</span>;
+  if (role === "whale") return <span className="tag" style={{ color: "var(--red)", borderColor: "rgba(242,109,109,0.4)" }}>attack demo</span>;
   if (model) return <span className="tag llm">{short ? "" : "Claude "}{cap(String(model))}</span>;
   if (role) return <span className="tag llm">Claude</span>;
   return <span className="tag">human</span>;
@@ -107,6 +108,43 @@ function Gauge({ m }: { m: MarketView }) {
         <span>0% · will breach</span>
         <span>100% · safe</span>
       </div>
+      {m.forecasts.some((f) => !isHouse(f.forecaster)) && <NaiveP m={m} P={P} />}
+    </div>
+  );
+}
+
+/**
+ * What a plain prediction market (P weighted by stake alone) would have said.
+ * The gap to the real P is what calibration weights and the influence cap buy.
+ */
+function NaiveP({ m, P }: { m: MarketView; P: number }) {
+  const total = m.forecasts.reduce((a, f) => a + f.stake, 0n);
+  if (total === 0n) return null;
+  const naive = Number(m.forecasts.reduce((a, f) => a + f.stake * BigInt(f.pBps), 0n) / total);
+  const theta = m.policy.thresholdBps;
+  const naiveShare = sizeShare(naive, theta);
+  const realShare = sizeShare(P, theta);
+  const naiveSize = (m.maxAmountIn * BigInt(Math.round(naiveShare * 10_000))) / 10_000n;
+  const realSize = (m.maxAmountIn * BigInt(Math.round(realShare * 10_000))) / 10_000n;
+  const fmt = (x: bigint) => amountIn(m, x);
+  return (
+    <div className="note" style={{ marginTop: 10 }}>
+      Weighted by stake alone (no track-record weights, no influence cap), P would be <b className="num">{pct(naive)}</b>
+      {naiveShare > 0 ? (
+        <>
+          {" "}
+          and the trade would run at <b className="neg num">{fmt(naiveSize)}</b>
+        </>
+      ) : (
+        <> and the trade would be blocked</>
+      )}
+      {realShare > 0 ? (
+        <>
+          ; Verdict's P gives <b className="num">{fmt(realSize)}</b>.
+        </>
+      ) : (
+        <>; Verdict blocks it.</>
+      )}
     </div>
   );
 }
@@ -124,7 +162,8 @@ export function MarketDetail({ m, entries, me, now }: { m: MarketView; entries: 
         <div className={`avatar ${by === "strategist" ? "s" : ""}`}>{by === "strategist" ? "S" : by === "manual" ? "O" : by ? by[0].toUpperCase() : "?"}</div>
         <div className="quote">
           <div className="who">
-            <b style={{ color: "var(--text)" }}>{by === "strategist" ? "Strategist" : by === "manual" ? "Operator" : by || "Proposal"}</b>
+            <b style={{ color: "var(--text)" }}>{by === "strategist" ? "Strategist" : by === "manual" ? "Operator" : by === "attack-demo" ? "Attacker" : by || "Proposal"}</b>
+            {by === "attack-demo" && <span className="tag" style={{ color: "var(--red)", borderColor: "rgba(242,109,109,0.4)" }}>attack demo: injected reason</span>}
             {h.proposal?.msg.model ? <span className="tag llm">Claude {cap(String(h.proposal.msg.model))}</span> : by === "manual" ? <span className="tag">manual</span> : null}
             {ver === true && <span className="verified" title="keccak256 of the HCS text equals the actionHash stored on-chain">✓ text matches on-chain hash</span>}
             {ver === false && <span className="unverified">✗ text does not match the on-chain hash</span>}

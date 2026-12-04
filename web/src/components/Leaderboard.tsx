@@ -41,7 +41,7 @@ export function Leaderboard({ forecasters, markets, me }: { forecasters: Forecas
                     <div className="fname" style={{ fontWeight: 500 }}>
                       <span className="swatch" style={{ background: colorOf(f.address) }} />
                       {nameOf(f.address, me)}
-                      <ModelTag addr={f.address} model={CONFIG.house[f.address] && CONFIG.house[f.address] !== "quant" ? "haiku" : undefined} short />
+                      <ModelTag addr={f.address} model={CONFIG.house[f.address] && !["quant", "whale"].includes(CONFIG.house[f.address]) ? "haiku" : undefined} short />
                     </div>
                     <div className="wbar" aria-hidden>
                       <div style={{ width: `${f.weightBps / 100}%`, background: colorOf(f.address) }} />
