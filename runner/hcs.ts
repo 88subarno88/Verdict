@@ -26,7 +26,9 @@ export type AuditKind =
   | "exec"
   | "resolve"
   | "claim"
-  | "fast";
+  | "fast"
+  | "attest"
+  | "consumer";
 
 export type AuditMessage = { k: AuditKind; [field: string]: unknown };
 
