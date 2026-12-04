@@ -10,7 +10,11 @@ import { ethers } from "ethers";
 export const ROLES = ["quant", "analyst", "contrarian", "whale"] as const;
 export type Role = (typeof ROLES)[number];
 
-export function roleWallet(role: Role, provider?: ethers.Provider): ethers.Wallet {
+/**
+ * "guest" is a test bettor that is deliberately NOT a house forecaster: the
+ * dashboard shows it as an ordinary address, like any human with a wallet.
+ */
+export function roleWallet(role: Role | "guest", provider?: ethers.Provider): ethers.Wallet {
   const raw = process.env.HEDERA_PRIVATE_KEY;
   if (!raw) throw new Error("HEDERA_PRIVATE_KEY is not set");
   const main = raw.startsWith("0x") ? raw : "0x" + raw;
