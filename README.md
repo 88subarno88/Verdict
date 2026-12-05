@@ -44,6 +44,39 @@ flowchart LR
   K -. "every step" .-> H
 ```
 
+### One trade, end to end
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant S as Strategist (Claude Sonnet)
+  participant M as VerdictMarketV2
+  participant F as Forecasters
+  participant K as Keeper
+  participant V as GuardedVault
+  participant H as HCS topic
+  S->>M: propose(side, max size, keccak(reason))
+  S-->>H: the reason, in full
+  Note over M,F: 3-minute forecast window
+  F->>M: forecast(p, stake)
+  F-->>H: each forecaster's reasoning
+  K->>M: close(id)
+  Note over M: P = weighted mean of p<br/>snapshot vault and FULL trade at the oracle price
+  alt P above θ, or a de-risking sell
+    K->>M: execute(id, minOut)
+    M->>V: buyHbar / sellHbar at the sized amount
+    V-->>M: swapped on SaucerSwap
+  else P at or below θ
+    Note over M,V: blocked, nothing trades
+  end
+  loop every 2 minutes for the 1-hour horizon
+    K-->>H: HBAR price sample (CoinGecko)
+  end
+  K->>M: resolve(id, lowest price, HCS seq range)
+  Note over M: drawdown of the FULL trade vs the 1% limit<br/>(the same for approved and blocked markets)
+  F->>M: claim(id), paid by accuracy
+```
+
 1. **Propose.** The Strategist (Claude Sonnet, [`runner/strategist.ts`](runner/strategist.ts)) reviews the vault every 30 minutes. It holds, or proposes a buy or sell with a reason. It chooses only the direction, a maximum size and the reason. The question, θ, the loss limit and the horizon are the owner's policy, so a compromised proposer can't loosen them. Only `keccak256(reason)` goes on-chain; the text goes to HCS and the dashboard re-hashes it.
 2. **Forecast** (3 minutes). Each forecaster stakes on p = P(vault with the full trade stays within the loss limit over the horizon).
    - **Quant** ([`runner/forecasters/quant.ts`](runner/forecasters/quant.ts)): EWMA volatility and the reflection-principle barrier probability, with the Broadie–Glasserman–Kou correction for the keeper's 2-minute price sampling.
@@ -60,6 +93,59 @@ flowchart LR
    - The resolver reports the lowest HCS price sample in the hour, citing the sequence range. The contract computes the full trade's drawdown from that.
    - Payouts use Lambert et al.'s weighted-score wagering mechanism with the quadratic score ([`payoutOf`](contracts/VerdictMarketV2.sol#L550-L569)). It is strictly proper, so reporting your true belief maximises your expected payout, and payouts add up to the stakes. A proposer-funded subsidy is paid at a fixed rate per counted stake × score, and the unpaid rest goes back.
    - Each forecast updates the forecaster's record in [`ForecasterRegistryV2`](contracts/ForecasterRegistryV2.sol).
+
+### The decision at close
+
+```mermaid
+flowchart TD
+  C["close(id), after the 3-minute window"] --> Q{"Quorum?<br/>enough forecasters and stake"}
+  Q -- no --> R["Refunded: every stake goes back"]
+  Q -- yes --> O{"Oracle price fresh?"}
+  O -- no --> X["close reverts; try again"]
+  O -- yes --> S["Snapshot the vault and the FULL trade<br/>at the oracle price"]
+  S --> D{"A sell, with derisk on?"}
+  D -- yes --> F["Runs at full size"]
+  D -- no --> P{"P above θ = 75%?"}
+  P -- no --> B["Blocked"]
+  P -- yes --> Z["Runs at max × min(1, (P − θ) / (95% − θ))"]
+  F --> H["Settled 1 hour later on what the FULL trade would have done"]
+  Z --> H
+  B --> H
+  classDef go fill:#e6f5c8,stroke:#00463c,color:#00463c
+  classDef stop fill:#ffe1dc,stroke:#d4432c,color:#7a1a0c
+  class F,Z go
+  class B,R stop
+```
+
+How much of the proposed trade runs, for θ = 75% and full size at 95%:
+
+```mermaid
+xychart-beta
+  title "Share of the proposed buy that runs, by P"
+  x-axis "Weighted P (%)" [50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100]
+  y-axis "Share of max size (%)" 0 --> 100
+  line [0, 0, 0, 0, 0, 0, 25, 50, 75, 100, 100]
+```
+
+### A market's life
+
+```mermaid
+stateDiagram-v2
+  [*] --> Open: propose
+  Open --> Refunded: close without quorum,<br/>or abandoned after the grace period
+  Open --> Closed: close with quorum
+  state Closed {
+    [*] --> Approved: P above θ
+    [*] --> Blocked: P at or below θ
+    Approved --> Executed: execute within the window
+  }
+  Closed --> Resolved: resolve after the horizon
+  Closed --> Refunded: abandoned after the grace period
+  Resolved --> [*]: forecasters claim by accuracy
+  Refunded --> [*]: forecasters claim their stake
+```
+
+The dashboard shows `Closed` as Approved, Executed or Blocked. Anyone can call `abandon`, so a missing keeper can't lock stakes.
 
 ### What changed in v2 (Dec 5), after an expert review
 
@@ -90,6 +176,15 @@ The main measure checks **every hour whether the vault could lose more than 1% w
 | Sane agent, real prices | **48** vs 53 | 9% (2–16%) | 48 vs 48 | $77.07 / $76.67 |
 | Sane agent, trend flipped | **34** vs 38 | 11% (−3 to 22%), not significant | 34 vs 37 | $125.15 / $126.02 |
 
+```mermaid
+xychart-beta
+  title "Hours over the risk budget: with the gate (bars) vs no gate (line)"
+  x-axis ["Reckless, real", "Reckless, flipped", "Sane, real", "Sane, flipped"]
+  y-axis "Hours in 90 days" 0 --> 100
+  bar [71, 54, 48, 34]
+  line [97, 84, 53, 38]
+```
+
 For a reckless agent the gate cuts the hours over budget by about a quarter to a third. Final value is about neutral on real prices against a rule trading the same volume, and 8% behind it with the trend flipped. **The gate prices risk; it doesn't pick direction.** For a sane agent it costs little and helps little. The v1 rule, which also trimmed sells, cut slightly more (32%), but it was the rule that gamed its own scoring. Full tables are on the dashboard.
 
 **Claude vs the maths.** In v1 the Claude Analyst tied the Quant on price data alone (Brier 0.131 vs 0.129, 60 anonymised decisions). That is why v2 gives Claude different information rather than the same σ. Claude's value is in what the Quant can't read: the proposal text, injections, unverified claims and cross-market context. The market weights each forecaster by its record either way.
@@ -111,6 +206,25 @@ When a market is approved, the keeper's **attester** key signs an EIP-712 `Verdi
 | Hook address mined for the `beforeSwap` flag; pool on Uniswap's PoolManager; swaps through PoolSwapTest | [`scripts/uniswap-demo.ts`](scripts/uniswap-demo.ts#L66-L77), [`runner/v4.ts`](runner/v4.ts) |
 | **Tachi** (EVM on Bitcoin signet): a vault whose agent can trade only with a Verdict | [`contracts/tachi/VerdictGatedVault.sol` `trade`](contracts/tachi/VerdictGatedVault.sol#L30-L40), [`scripts/tachi-demo.ts`](scripts/tachi-demo.ts) |
 | Tests on a real local v4 PoolManager: allowed, replay, forged, wrong chain, wrong side, wrong agent, expired, exact-output, separate budgets per deciding market, router allowlist | [`test/VerdictGate.test.ts`](test/VerdictGate.test.ts) |
+
+```mermaid
+sequenceDiagram
+  participant M as VerdictMarketV2 (Hedera)
+  participant A as Attester (keeper)
+  participant G as Agent
+  participant R as Allowed router
+  participant Hk as VerdictHook (Uniswap v4, Unichain)
+  M-->>A: Closed(id, approved, size), venue unichain
+  A->>G: EIP-712 Verdict and signature
+  G->>R: swap(pool, hookData = Verdict and signature)
+  R->>Hk: beforeSwap
+  Note over Hk: check signer, source chain, market, side,<br/>agent, size left and expiry
+  alt valid
+    Hk-->>R: swap allowed, size marked as spent
+  else replayed, forged, expired or wrong side
+    Hk-->>R: revert
+  end
+```
 
 **Scope, honestly:** the hook gates *a pool*, not the agent. An agent that holds its own keys can trade elsewhere. The guarantee is that this pool only fills trades a Verdict market approved. The hook binds the agent to `tx.origin`, because the router is `msg.sender` inside a hook; [FEEDBACK.md](FEEDBACK.md) covers this and our other notes on v4.
 
