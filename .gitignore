@@ -11,3 +11,4 @@ runner/.llm-sandbox/
 # private notes (decision history, application text)
 notes/
 CLAUDE.md
+deployments/*-localhost.json

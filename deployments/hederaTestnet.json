@@ -52,5 +52,46 @@
       "setMarket": "0xc3b6a2902d6e775ecfc43050aa103c89618faf98ec05bbf4c60e121afb696d60",
       "setAgent": "0x50974641cbd5c20c518aaa7f19399292716d26b90accc3c40a2eaecbfcfbae25"
     }
+  },
+  "verdictV2": {
+    "oracle": "0x967ADf58e5c3b74f672a38797DdB50b93Fdc0C46",
+    "registry": "0x23fd8D6D882269A39BD9f95F431DBA7abB5be681",
+    "market": "0x8398B8eF07C5E8821D3FFD32B07Ea4A90c79a27b",
+    "topicId": "0.0.11745881",
+    "policy": {
+      "thresholdBps": "7500",
+      "fullSizeBps": "9500",
+      "maxDrawdownBps": "100",
+      "kBps": "5000",
+      "newcomerShareBps": "1500",
+      "minForecasters": "2",
+      "fastLanePerDay": "3",
+      "derisk": "true",
+      "forecastWindow": "180",
+      "horizon": "3600",
+      "execWindow": "900",
+      "maxPriceAge": "300",
+      "resolveGrace": "86400",
+      "minStake": "100000000",
+      "minTotalStake": "200000000",
+      "influenceCap": "1000000000",
+      "fastLaneHbar": "500000000",
+      "fastLaneStable": "2000000"
+    },
+    "prior": {
+      "s0Bps": "5000",
+      "cMinBps": "100",
+      "kappa": "4",
+      "priorStake": "5000000000",
+      "veteranStake": "3000000000"
+    },
+    "deployedAt": "2026-12-05T13:05:19.044Z",
+    "txs": {
+      "setMarket": "0xd1f148e44dcb6c52c868c276b5e8314ad8328b22b6401056384d1dc0f543f8e8",
+      "trust_quant": "0x1efdc5fbc00def030e073bb14b105455efe0a5210835849ff900028d54b90852",
+      "trust_analyst": "0x9e32d22f771f8e24037915c387dd33ca0acace1add777ed34ea694db97a6d1e9",
+      "trust_contrarian": "0x6f0d4392e5478941071c120bfe709f6ca80e4582ea75e82052c8332c59b87f82",
+      "setAgent": "0x6c56a16c293488ffa4889ce9117388b78d5f41e71783a730447563f30289d128"
+    }
   }
 }

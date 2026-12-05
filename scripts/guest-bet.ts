@@ -17,7 +17,7 @@ async function main() {
   const who = process.env.WALLET === "whale" ? "whale" : "guest";
   const guest = roleWallet(who, ethers.provider);
   const topUp = Number(process.env.STAKE || "2") + 8;
-  const market = (await ethers.getContractAt("VerdictMarket", loadVerdict().verdict.market)).connect(guest);
+  const market = (await ethers.getContractAt("VerdictMarketV2", loadVerdict().verdict.market)).connect(guest);
 
   const bal = await ethers.provider.getBalance(guest.address);
   if (bal < ethers.parseEther(String(topUp))) {

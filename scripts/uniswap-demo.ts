@@ -20,9 +20,9 @@
 import { ethers, network } from "hardhat";
 import fs from "node:fs";
 import path from "node:path";
-import { VerdictMarket__factory } from "../typechain-types";
+import { VerdictMarketV2__factory } from "../typechain-types";
 import { roleWallet } from "../runner/wallets";
-import { APPROVED_STATES, BLOCKED_STATES, NotApprovedError, decodeGateError, hookData, latestMarket, remainingOf, revertData, signVerdict, verdictFromMarket } from "../runner/attest";
+import { NotApprovedError, decodeGateError, hookData, latestMarket, remainingOf, revertData, signVerdict, verdictFromMarket, verdictKey } from "../runner/attest";
 import { MAX_SQRT_PRICE, MIN_SQRT_PRICE, NO_CLAIMS, mineHookSalt, sortTokens, sqrtPriceX96 } from "../runner/v4";
 import { connectHcs, publish } from "../runner/hcs";
 import { appendLog, loadVerdict } from "./hedera";
@@ -63,7 +63,8 @@ async function setup(me: string, priceUsd: number): Promise<Dep> {
 
   const deployer = await (await (await ethers.getContractFactory("HookDeployer")).deploy()).waitForDeployment();
   const Hook = await ethers.getContractFactory("VerdictHook");
-  const initCode = (await Hook.getDeployTransaction(V4.poolManager, attester, await vHBAR.getAddress())).data;
+  // owner = me (the hook is created through CREATE2); only Uniswap's PoolSwapTest may route swaps
+  const initCode = (await Hook.getDeployTransaction(V4.poolManager, attester, await vHBAR.getAddress(), me, V4.poolSwapTest)).data;
   const { salt, address: hook } = mineHookSalt(await deployer.getAddress(), initCode);
   await (await deployer.deploy(salt, initCode)).wait();
   console.log("VerdictHook", hook, "salt", salt);
@@ -118,7 +119,7 @@ async function main() {
 
   const hedera = new ethers.JsonRpcProvider(process.env.HEDERA_RPC_URL || "https://testnet.hashio.io/api");
   const { verdict } = loadVerdict();
-  const market = VerdictMarket__factory.connect(verdict.market, hedera);
+  const market = VerdictMarketV2__factory.connect(verdict.market, hedera);
   const oracle = new ethers.Contract(verdict.oracle, ["function price() view returns (uint256)"], hedera);
   const priceUsd = Number(await oracle.price().catch(() => 47_000n)) / 1e6;
 
@@ -126,12 +127,14 @@ async function main() {
   if (process.env.SETUP_ONLY) return;
 
   // which Hedera market to carry over (default: the newest approved one)
-  const id = process.env.ID ? BigInt(process.env.ID) : await latestMarket(market, APPROVED_STATES);
-  const blocked = await latestMarket(market, BLOCKED_STATES);
+  // which Hedera market to carry over: an approved one proposed with venue "unichain"
+  // (SIDE=buy|sell AMOUNT=.. VENUE=unichain npm run propose), within its execution window
+  const id = process.env.ID ? BigInt(process.env.ID) : await latestMarket(market, "approved");
+  const blocked = await latestMarket(market, "blocked");
 
   const attester = roleWallet("attester");
   const chainId = (await ethers.provider.getNetwork()).chainId;
-  const { v, sell, probBps } = await verdictFromMarket(market, id, { agent: me.address, ttlSec: 3600 });
+  const { v, sell, probBps } = await verdictFromMarket(market, id, { agent: me.address, venue: "unichain", topicId: verdict.topicId });
   const sig = await signVerdict(attester, chainId, dep.hook, v);
   const data = hookData(v, sig);
   const riskIs0 = dep.key.currency0 === dep.vHBAR;
@@ -152,7 +155,7 @@ async function main() {
   console.log(`\nHedera market #${id} (P ${probBps / 100}%) -> Verdict: ${sell ? "sell" : "buy"} <= ${ethers.formatUnits(v.maxAmountIn, 18)} ${sell ? "vHBAR" : "vUSD"}`);
 
   // 1. allowed (or what is left of it)
-  const left = remainingOf(v, sig, chainId, dep.hook, dep.attester, await hook.spent(v.marketId));
+  const left = remainingOf(v, sig, chainId, dep.hook, dep.attester, await hook.spent(verdictKey(v)));
   if (left > 0n) {
     const r = await (await swap(left, data)).wait();
     console.log(`1. ALLOWED  swap of ${ethers.formatUnits(left, 18)}: ${txUrl(r!.hash)}`);

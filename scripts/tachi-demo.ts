@@ -15,9 +15,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { artifacts } from "hardhat";
 import { EVM_CHAIN_ID } from "@tachibtc/tachi-sdk-ts";
-import { VerdictMarket__factory } from "../typechain-types";
+import { VerdictMarketV2__factory } from "../typechain-types";
 import { roleWallet } from "../runner/wallets";
-import { APPROVED_STATES, BLOCKED_STATES, NotApprovedError, decodeGateError, latestMarket, remainingOf, signVerdict, verdictFromMarket, type VerdictMsg } from "../runner/attest";
+import { NotApprovedError, decodeGateError, latestMarket, remainingOf, signVerdict, verdictFromMarket, verdictKey, type VerdictMsg } from "../runner/attest";
 import { readEvm, sendEvm, spendable, tachiAccount, TachiRevert, TACHI_RPC } from "../runner/tachi";
 import { connectHcs, publish } from "../runner/hcs";
 import { appendLog, loadVerdict } from "./hedera";
@@ -45,7 +45,7 @@ async function main() {
 
   const { verdict } = loadVerdict();
   const hedera = new ethers.JsonRpcProvider(process.env.HEDERA_RPC_URL || "https://testnet.hashio.io/api");
-  const market = VerdictMarket__factory.connect(verdict.market, hedera);
+  const market = VerdictMarketV2__factory.connect(verdict.market, hedera);
   const Token = await iface("MiniToken");
   const Pool = await iface("MiniPool");
   const Vault = await iface("VerdictGatedVault");
@@ -93,14 +93,15 @@ async function main() {
 
   if (step !== "demo") throw new Error(`unknown STEP ${step}`);
   const dep: Dep = JSON.parse(fs.readFileSync(FILE, "utf8"));
-  const id = process.env.ID ? BigInt(process.env.ID) : await latestMarket(market, APPROVED_STATES);
-  const { v, sell, probBps } = await verdictFromMarket(market, id, { agent: dep.agent, ttlSec: 3600 });
+  // an approved market proposed with venue "tachi" (VENUE=tachi npm run propose), within its execution window
+  const id = process.env.ID ? BigInt(process.env.ID) : await latestMarket(market, "approved");
+  const { v, sell, probBps } = await verdictFromMarket(market, id, { agent: dep.agent, venue: "tachi", topicId: verdict.topicId });
   const sig = await signVerdict(attester, EVM_CHAIN_ID, dep.vault, v);
   await say({ step: "attest", id: Number(id), side: v.side, maxIn: ethers.formatUnits(v.maxAmountIn, 18), exp: Number(v.expiry), vault: dep.vault, P: probBps });
   console.log(`\nHedera market #${id} (P ${probBps / 100}%) -> Verdict: ${sell ? "sell" : "buy"} <= ${ethers.formatUnits(v.maxAmountIn, 18)} ${sell ? "vHBAR" : "vUSD"}`);
 
   const trade = (vv: VerdictMsg, s: string, amount: bigint) => Vault.abi.encodeFunctionData("trade", [vv, s, sell, amount, 1n]);
-  const spentNow = BigInt(Vault.abi.decodeFunctionResult("spent", await readEvm(a, dep.vault, Vault.abi.encodeFunctionData("spent", [v.marketId])))[0]);
+  const spentNow = BigInt(Vault.abi.decodeFunctionResult("spent", await readEvm(a, dep.vault, Vault.abi.encodeFunctionData("spent", [verdictKey(v)])))[0]);
   const left = remainingOf(v, sig, EVM_CHAIN_ID, dep.vault, dep.attester, spentNow);
 
   // 1. allowed
@@ -130,7 +131,7 @@ async function main() {
   const forged = await signVerdict(ethers.Wallet.createRandom(), EVM_CHAIN_ID, dep.vault, { ...v, marketId: v.marketId + 1000n, maxAmountIn: 50n * E18 });
   await reject("3. REJECTED forged Verdict (not the attester's key)", trade({ ...v, marketId: v.marketId + 1000n, maxAmountIn: 50n * E18 }, forged, E18), null);
   // 4. a market the forecasters blocked never gets a signature
-  const blocked = await latestMarket(market, BLOCKED_STATES);
+  const blocked = await latestMarket(market, "blocked");
   if (blocked) {
     try {
       await verdictFromMarket(market, blocked, { agent: dep.agent });
