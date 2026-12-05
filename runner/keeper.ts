@@ -1,15 +1,19 @@
 /**
- * Keeper: runs every Verdict market through its life cycle and records each step
- * on the HCS audit topic (and in deployments/verdict-log.jsonl).
+ * Keeper: runs every Verdict v2 market through its life cycle and records each
+ * step on the HCS audit topic (and in deployments/verdict2-log.jsonl).
  *
  *   every tick:
  *     - sample HBAR/USD -> HCS "price" message (the oracle's audit trail)
  *     - Strategist  : when idle, every STRATEGIST_MINUTES, Claude proposes a trade or holds
  *     - Open        : house forecasters forecast (Quant, then the Claude Analyst,
- *                     then the Claude Contrarian, who sees the others); after the window, close()
- *     - Approved    : push the latest sampled price on-chain, execute() the swap
- *     - Executed    : after the horizon, resolve() with the lowest HCS price sample
- *     - Settled     : house forecasters claim; the proposer reclaims an unused subsidy
+ *                     then the Claude Contrarian, who sees the others); after the
+ *                     window, push the price on-chain and close() (decide + snapshot)
+ *     - Closed      : if approved and the venue is Hedera, execute() the swap;
+ *                     after closesAt + horizon, resolve() with the lowest HCS price
+ *                     sample. Blocked markets are resolved the same way.
+ *     - Resolved    : write the track records (recordForecasts), house forecasters
+ *                     claim, the proposer takes back the unpaid subsidy
+ *     - Refunded    : house forecasters claim their stakes back
  *
  * Run: npm run keeper   (ONCE=1 for a single tick)
  * Env: TICK_SECONDS=30 SAMPLE_SECONDS=120 SLIPPAGE_BPS=50 QUANT_STAKE=5 LLM_STAKE=4
@@ -19,17 +23,17 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ethers, network } from "hardhat";
-import { GAS, loadVerdict, appendLog, hashscanTx, tinybar, usdc as usdcUnits } from "../scripts/hedera";
+import { GAS, loadVerdict, appendLog, hashscanTx, tinybar, usdc as usdcUnits, VERDICT_LOG } from "../scripts/hedera";
 import { connectHcs, publish, readTopic, clip, type Hcs, type AuditMessage } from "./hcs";
-import { spotUsd, history, historyRange, coverageGaps, toOraclePrice, fromOraclePrice, type PricePoint } from "./price";
-import { quantForecast, exposureOf } from "./forecasters/quant";
+import { spotUsd, history, historyRange, coverageGaps, toOraclePrice, fromOraclePrice, marketContext, type PricePoint } from "./price";
+import { quantForecast, exposureOf, afterTradeAtPrice } from "./forecasters/quant";
 import { analystForecast, contrarianForecast, type OtherForecast } from "./forecasters/claude";
 import { strategize, loadNews, whatIf, type StrategyInput } from "./strategist";
 import { proposalFacts, priceFacts, type ProposalFacts } from "./context";
-import { proposeAction, findProposal } from "./proposals";
+import { proposeAction, findProposal, type Venue } from "./proposals";
 import { LlmBudgetError } from "./llm";
 import { roleWallet, ROLES, type Role } from "./wallets";
-import type { VerdictMarket, GuardedVault, PriceOracle, ForecasterRegistry } from "../typechain-types";
+import type { VerdictMarketV2, GuardedVault, PriceOracle, ForecasterRegistryV2 } from "../typechain-types";
 
 const TICK = Number(process.env.TICK_SECONDS || "30");
 const SAMPLE = Number(process.env.SAMPLE_SECONDS || "120");
@@ -42,14 +46,14 @@ const HBAR_RESERVE = 20; // the Strategist never proposes selling the vault's la
 const ONCE = !!process.env.ONCE;
 const STATE_FILE = path.join(__dirname, "..", "deployments", "keeper-state.json");
 
-const State = { None: 0, Open: 1, Approved: 2, Executed: 3, Resolved: 4, Refunded: 5 } as const;
+const State = { None: 0, Open: 1, Closed: 2, Resolved: 3, Refunded: 4 } as const;
 const now = () => Math.floor(Date.now() / 1000);
 const log = (...a: unknown[]) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const short = (e: any) => e?.shortMessage ?? e?.message ?? String(e);
 const minB = (a: bigint, b: bigint) => (a < b ? a : b);
 
 type Sample = { price: bigint; usd: number; seq: number; at: number };
-type MarketView = Awaited<ReturnType<VerdictMarket["getMarket"]>>;
+type MarketView = Awaited<ReturnType<VerdictMarketV2["getMarket"]>>;
 type Inputs = { facts: ProposalFacts; quant: Parameters<typeof quantForecast>[0] };
 
 class Keeper {
@@ -59,31 +63,34 @@ class Keeper {
   private fromId = 1;
   private lastStrategyAt = 0;
   private inputs = new Map<number, Inputs>();
+  private venues = new Map<number, Venue>();
   private attempts = new Map<string, number>();
 
   constructor(
     private hcs: Hcs,
     private topicId: string,
-    private market: VerdictMarket,
+    private market: VerdictMarketV2,
     private vault: GuardedVault,
     private oracle: PriceOracle,
-    private registry: ForecasterRegistry,
+    private registry: ForecasterRegistryV2,
     private owner: string,
   ) {
     if (fs.existsSync(STATE_FILE)) {
       const s = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
-      this.fromId = s.fromId ?? 1;
+      // progress belongs to one market contract: a new deployment starts again at #1
+      const same = typeof s.market === "string" && s.market.toLowerCase() === String(market.target).toLowerCase();
+      this.fromId = same ? (s.fromId ?? 1) : 1;
       this.lastStrategyAt = s.lastStrategyAt ?? 0;
     }
   }
 
   private saveState() {
-    fs.writeFileSync(STATE_FILE, JSON.stringify({ fromId: this.fromId, lastStrategyAt: this.lastStrategyAt }) + "\n");
+    fs.writeFileSync(STATE_FILE, JSON.stringify({ market: this.market.target, fromId: this.fromId, lastStrategyAt: this.lastStrategyAt }) + "\n");
   }
 
   private async audit(msg: AuditMessage, tx?: string) {
     const seq = await publish(this.hcs, this.topicId, tx ? { ...msg, tx } : msg);
-    appendLog("verdict-log", { ...msg, ...(tx ? { tx } : {}), hcsSeq: seq });
+    appendLog(VERDICT_LOG, { ...msg, ...(tx ? { tx } : {}), hcsSeq: seq });
     return seq;
   }
 
@@ -114,7 +121,8 @@ class Keeper {
       try {
         const m = await this.market.getMarket(id);
         const st = Number(m.state);
-        if (st === State.Open || st === State.Approved) busy = true;
+        // one decision at a time: no new proposal while a market is open or an approved trade is pending
+        if (st === State.Open || (st === State.Closed && m.approved && !m.executed && !(await this.windowOver(id, m)))) busy = true;
         done = await this.step(id, m);
       } catch (e) {
         log(`#${id} error: ${short(e)}`);
@@ -140,11 +148,8 @@ class Keeper {
       case State.Open:
         await this.onOpen(id, m);
         return false;
-      case State.Approved:
-        await this.onApproved(id, m);
-        return false;
-      case State.Executed:
-        await this.onExecuted(id, m);
+      case State.Closed:
+        await this.onClosed(id, m);
         return false;
       case State.Resolved:
       case State.Refunded:
@@ -176,12 +181,21 @@ class Keeper {
     for (let id = Math.max(1, n - 4); id <= n; id++) {
       const m = await this.market.getMarket(id);
       const st = Number(m.state);
-      let result = ["none", "open", "approved", "executed", "resolved", "refunded"][st];
-      if (st === State.Refunded) result = Number(m.probBps) > 0 ? "blocked (stakes refunded)" : "refunded";
-      if (st >= State.Executed && st !== State.Refunded) {
-        const amt = Number(m.amountIn) / (m.hbarToStable ? 1e8 : 1e6);
-        result = `executed ${amt} of ${Number(m.maxAmountIn) / (m.hbarToStable ? 1e8 : 1e6)}`;
-        if (st === State.Resolved) result += (await this.market.getOutcome(id)).withinBudget ? ", stayed within budget" : ", BREACHED budget";
+      const unit = m.hbarToStable ? 1e8 : 1e6;
+      let result = ["none", "open", "decided", "resolved", "refunded"][st];
+      if (st === State.Refunded) result = "refunded (no quorum or abandoned)";
+      if (st === State.Closed || st === State.Resolved) {
+        result = !m.approved
+          ? "BLOCKED"
+          : m.executed
+            ? `executed ${Number(m.amountIn) / unit} of ${Number(m.maxAmountIn) / unit}`
+            : `approved ${Number(m.amountIn) / unit} of ${Number(m.maxAmountIn) / unit}, not executed here`;
+        if (st === State.Resolved) {
+          const o = await this.market.getOutcome(id);
+          result += o.withinBudget
+            ? `; the full trade would have stayed within budget (drawdown ${Number(o.drawdownBps) / 100}%)`
+            : `; the full trade would have BREACHED the budget (drawdown ${Number(o.drawdownBps) / 100}%)`;
+        }
       }
       recentMarkets.push({
         id,
@@ -240,13 +254,34 @@ class Keeper {
   private async onOpen(id: number, m: MarketView) {
     const closesAt = Number(m.closesAt);
     if (now() >= closesAt + 3) {
+      // close() snapshots the oracle price: the question is measured from it
+      await this.samplePrice(true);
+      const push = await this.oracle.push(this.sample!.price, this.sample!.seq, { gasLimit: GAS.push });
+      await push.wait();
       const tx = await this.market.close(id, { gasLimit: GAS.close });
       await tx.wait();
       const after = await this.market.getMarket(id);
-      const approved = Number(after.state) === State.Approved;
-      const n = (await this.market.getForecasts(id)).length;
-      await this.audit({ k: "decision", id, P: Number(after.probBps), approved, size: after.amountIn.toString(), n }, tx.hash);
-      log(`#${id} closed: P=${Number(after.probBps) / 100}% -> ${approved ? "APPROVED" : "BLOCKED"} (${n} forecasts)`);
+      const n = Number(await this.market.forecastCount(id));
+      if (Number(after.state) === State.Refunded) {
+        await this.audit({ k: "decision", id, P: Number(after.probBps), refunded: true, n }, tx.hash);
+        log(`#${id} closed without quorum: refunded (${n} forecasts)`);
+        return;
+      }
+      const o = await this.market.getOutcome(id);
+      await this.audit(
+        {
+          k: "decision",
+          id,
+          P: Number(after.probBps),
+          approved: after.approved,
+          size: after.amountIn.toString(),
+          n,
+          startPrice: Number(o.startPrice),
+          priceSeq: this.sample!.seq,
+        },
+        tx.hash,
+      );
+      log(`#${id} closed: P=${Number(after.probBps) / 100}% -> ${after.approved ? "APPROVED" : "BLOCKED (still settled at the horizon)"} (${n} forecasts)`);
       return;
     }
     if (!this.sample) return;
@@ -301,7 +336,7 @@ class Keeper {
 
   /** The forecasts placed so far, with their reasons from the local audit log. */
   private async othersOn(id: number): Promise<OtherForecast[]> {
-    const file = path.join(__dirname, "..", "deployments", "verdict-log.jsonl");
+    const file = path.join(__dirname, "..", "deployments", `${VERDICT_LOG}.jsonl`);
     const out: OtherForecast[] = [];
     for (const line of fs.readFileSync(file, "utf8").split("\n")) {
       if (!line.includes('"forecast"')) continue;
@@ -319,19 +354,22 @@ class Keeper {
     const openedAt = Number(m.closesAt) - Number(pol.forecastWindow);
     const found = await findProposal(this.topicId, id, m.actionHash, [openedAt - 120, Number(m.closesAt)]);
     if (!found && now() < openedAt + 60) return null; // the mirror node may lag a few seconds; retry next tick
+    if (found?.verified) this.venues.set(id, found.proposal.venue ?? "hedera");
     const [h, u] = await this.vault.balances();
-    const quoted = await this.vault.quote(m.hbarToStable, m.maxAmountIn);
-    const inUnits = m.hbarToStable ? 1e8 : 1e6;
-    const outUnits = m.hbarToStable ? 1e6 : 1e8;
+    const pf = { hbar: Number(h) / 1e8, stable: Number(u) / 1e6 };
+    const amountIn = Number(m.maxAmountIn) / (m.hbarToStable ? 1e8 : 1e6);
+    // valued at the oracle price, exactly as VerdictMarketV2 snapshots the full trade at close
+    const post = afterTradeAtPrice(pf, m.hbarToStable, amountIn, this.sample!.usd);
     const quant = {
-      vault: { hbar: Number(h) / 1e8, stable: Number(u) / 1e6 },
+      vault: pf,
       hbarToStable: m.hbarToStable,
-      amountIn: Number(m.maxAmountIn) / inUnits,
-      quotedOut: Number(quoted) / outUnits,
+      amountIn,
+      quotedOut: m.hbarToStable ? post.stable - pf.stable : post.hbar - pf.hbar,
       priceUsd: this.sample!.usd,
       history: await this.history(),
       maxDrawdown: Number(pol.maxDrawdownBps) / 1e4,
       horizonSec: Number(pol.horizon),
+      sampleSec: SAMPLE,
       baseStakeHbar: QUANT_STAKE,
     };
     const facts = proposalFacts({
@@ -339,6 +377,7 @@ class Keeper {
       reason: found ? found.proposal.reason : "(proposal text not found on HCS)",
       reasonVerified: found?.verified ?? false,
       threshold: Number(pol.thresholdBps) / 1e4,
+      market: await marketContext(),
     });
     if (found && !found.verified) log(`#${id} WARNING: proposal text on HCS does not match the on-chain actionHash`);
     const inputs = { facts, quant };
@@ -362,50 +401,61 @@ class Keeper {
 
   // ---------------------------------------------------------------- execution and settlement
 
-  private async onApproved(id: number, m: MarketView) {
+  private async windowOver(id: number, m: MarketView) {
     const pol = await this.market.getPolicy(id);
-    if (now() > Number(m.closesAt) + Number(pol.execWindow)) {
-      const tx = await this.market.expire(id, { gasLimit: GAS.close });
-      await tx.wait();
-      await this.audit({ k: "decision", id, expired: true }, tx.hash);
-      log(`#${id} expired before execution; refunded`);
-      return;
+    return now() > Number(m.closesAt) + Number(pol.execWindow);
+  }
+
+  /** Where the approved trade runs, from the verified proposal on HCS ("hedera" unless it says otherwise). */
+  private async venueOf(id: number, m: MarketView): Promise<Venue> {
+    const known = this.venues.get(id);
+    if (known) return known;
+    const pol = await this.market.getPolicy(id);
+    const openedAt = Number(m.closesAt) - Number(pol.forecastWindow);
+    const found = await findProposal(this.topicId, id, m.actionHash, [openedAt - 120, Number(m.closesAt)]);
+    const v: Venue = found?.verified ? (found.proposal.venue ?? "hedera") : "hedera";
+    this.venues.set(id, v);
+    return v;
+  }
+
+  private async onClosed(id: number, m: MarketView) {
+    const pol = await this.market.getPolicy(id);
+    if (m.approved && !m.executed && !(await this.windowOver(id, m))) {
+      const venue = await this.venueOf(id, m);
+      if (venue !== "hedera") {
+        if (this.tryOnce(`${id}:venue`)) log(`#${id} approved for ${venue}: not executed on Hedera (one approval, one venue)`);
+      } else {
+        await this.execute(id, m);
+        return;
+      }
     }
+    if (now() >= Number(m.closesAt) + Number(pol.horizon) + 20) await this.resolve(id, m);
+  }
+
+  private async execute(id: number, m: MarketView) {
     // the vault's own cooldown still applies
     const [last, lim] = [await this.vault.lastTradeAt(), await this.vault.limits()];
     if (last !== 0n && now() < Number(last) + Number(lim.cooldown)) {
       log(`#${id} waiting for the vault cooldown`);
       return;
     }
-    await this.samplePrice(true);
-    const push = await this.oracle.push(this.sample!.price, this.sample!.seq, { gasLimit: GAS.push });
-    await push.wait();
-
     const quoted = await this.vault.quote(m.hbarToStable, m.amountIn);
     const minOut = (quoted * (10_000n - SLIPPAGE_BPS)) / 10_000n;
     const tx = await this.market.execute(id, minOut, { gasLimit: GAS.execute });
     await tx.wait();
     const after = await this.market.getMarket(id);
     await this.audit(
-      {
-        k: "exec",
-        id,
-        side: m.hbarToStable ? "sell" : "buy",
-        in: after.amountIn.toString(),
-        out: after.amountOut.toString(),
-        startPrice: Number(this.sample!.price),
-        priceSeq: this.sample!.seq,
-      },
+      { k: "exec", id, side: m.hbarToStable ? "sell" : "buy", in: after.amountIn.toString(), out: after.amountOut.toString() },
       tx.hash,
     );
     log(`#${id} EXECUTED ${hashscanTx(tx.hash)}`);
   }
 
-  private async onExecuted(id: number, m: MarketView) {
+  /** After closesAt + horizon: the lowest HCS price sample in [closesAt, closesAt + horizon]. */
+  private async resolve(id: number, m: MarketView) {
     const pol = await this.market.getPolicy(id);
-    const start = Number(m.executedAt);
+    const start = Number(m.closesAt);
     const due = start + Number(pol.horizon);
-    if (now() < due + 20) return; // give the mirror node time to show the last samples
 
     const o = await this.market.getOutcome(id);
     const samples = (await readTopic(this.topicId, start, due)).filter((e) => e.msg.k === "price");
@@ -415,7 +465,7 @@ class Keeper {
       if (p > 0n && p < minPrice) minPrice = p;
     }
     const seqFrom = samples[0]?.seq ?? 0;
-    let seqTo = samples.at(-1)?.seq ?? 0;
+    let seqTo = samples.at(-1)?.seq ?? seqFrom;
 
     // If the runner was offline during part of the horizon, fill the gaps from
     // CoinGecko's 5-minute history and publish what was used, so the resolution
@@ -449,6 +499,8 @@ class Keeper {
         id,
         within: out.withinBudget,
         ddBps: Number(out.drawdownBps),
+        holdDdBps: Number(out.holdDrawdownBps),
+        approved: m.approved,
         minPrice: Number(minPrice),
         samples: samples.length,
         seqFrom,
@@ -457,14 +509,23 @@ class Keeper {
       },
       tx.hash,
     );
+    const verdict = m.approved ? (out.withinBudget ? "approval was right" : "approval was WRONG") : out.withinBudget ? "block was unnecessary" : "block was RIGHT";
     log(
-      `#${id} resolved: drawdown ${Number(out.drawdownBps) / 100}% -> ${out.withinBudget ? "WITHIN budget" : "BREACH"}` +
+      `#${id} resolved: full trade drawdown ${Number(out.drawdownBps) / 100}% -> ${out.withinBudget ? "WITHIN budget" : "BREACH"} (${verdict})` +
         ` (min $${fromOraclePrice(minPrice)} over ${samples.length} samples)`,
     );
   }
 
-  /** Claims for house wallets and the proposer's subsidy; true when nothing is left. */
+  /** Track records, claims for house wallets and the proposer's subsidy; true when nothing is left. */
   private async onSettled(id: number, m: MarketView): Promise<boolean> {
+    if (Number(m.state) === State.Resolved) {
+      const fs_ = await this.market.getForecasts(id);
+      if (fs_.some((f) => !f.recorded)) {
+        const tx = await this.market.recordForecasts(id, 0, fs_.length, { gasLimit: GAS.record });
+        await tx.wait();
+        log(`#${id} track records written for ${fs_.filter((f) => !f.recorded).length} forecasters`);
+      }
+    }
     for (const role of ROLES) {
       const w = roleWallet(role, ethers.provider);
       const amount = await this.market.payoutOf(id, w.address);
@@ -477,11 +538,13 @@ class Keeper {
     }
     if (m.proposer === this.owner && m.subsidy > 0n) {
       const o = await this.market.getOutcome(id);
-      const refundable = Number(m.state) === State.Refunded || o.scoreSum === 0n;
-      if (refundable && !o.subsidyClaimed) {
-        const tx = await this.market.reclaimSubsidy(id, { gasLimit: GAS.claim });
-        await tx.wait();
-        log(`#${id} subsidy returned`);
+      if (!o.subsidyClaimed) {
+        const unpaid = Number(m.state) === State.Refunded ? m.subsidy : m.subsidy - (await this.market.subsidyPaid(id));
+        if (unpaid > 0n) {
+          const tx = await this.market.reclaimSubsidy(id, { gasLimit: GAS.claim });
+          await tx.wait();
+          log(`#${id} unpaid subsidy returned (${Number(unpaid) / 1e8} HBAR)`);
+        }
       }
     }
     return true;
@@ -492,10 +555,12 @@ async function main() {
   if (network.name !== "hederaTestnet") throw new Error("Run with --network hederaTestnet");
   const dep = loadVerdict();
   const [owner] = await ethers.getSigners();
-  const market = await ethers.getContractAt("VerdictMarket", dep.verdict.market);
+  const market = await ethers.getContractAt("VerdictMarketV2", dep.verdict.market);
   const vault = await ethers.getContractAt("GuardedVault", dep.vault);
+  if (dep.verdict.market.toLowerCase() !== (await vault.agent()).toLowerCase())
+    console.warn(`WARNING: the vault's agent is ${await vault.agent()}, not this market; executions will revert`);
   const oracle = await ethers.getContractAt("PriceOracle", dep.verdict.oracle);
-  const registry = await ethers.getContractAt("ForecasterRegistry", dep.verdict.registry);
+  const registry = await ethers.getContractAt("ForecasterRegistryV2", dep.verdict.registry);
   const hcs = await connectHcs();
   const keeper = new Keeper(hcs, dep.verdict.topicId, market, vault, oracle, registry, owner.address);
   log(

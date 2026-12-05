@@ -8,8 +8,8 @@ async function main() {
   const dep = loadVerdict();
   const [owner] = await ethers.getSigners();
   const vault = await ethers.getContractAt("GuardedVault", dep.vault);
-  const market = await ethers.getContractAt("VerdictMarket", dep.verdict.market);
-  const registry = await ethers.getContractAt("ForecasterRegistry", dep.verdict.registry);
+  const market = await ethers.getContractAt("VerdictMarketV2", dep.verdict.market);
+  const registry = await ethers.getContractAt("ForecasterRegistryV2", dep.verdict.registry);
   const [h, u] = await vault.balances();
   const lim = await vault.limits();
   const pol = await market.currentPolicy();
@@ -20,18 +20,24 @@ async function main() {
   );
   console.log(
     `policy: θ ${Number(pol.thresholdBps) / 100}%, maxDD ${Number(pol.maxDrawdownBps) / 100}%, horizon ${pol.horizon}s, ` +
-      `window ${pol.forecastWindow}s, minForecasters ${pol.minForecasters}`,
+      `window ${pol.forecastWindow}s, minForecasters ${pol.minForecasters}, full size at ${Number(pol.fullSizeBps) / 100}%, ` +
+      `newcomers ≤${Number(pol.newcomerShareBps) / 100}% of weight, derisk ${pol.derisk}`,
   );
   console.log(`owner ${owner.address}: ${ethers.formatEther(await ethers.provider.getBalance(owner.address))} HBAR`);
   for (const r of ROLES) {
     const w = roleWallet(r);
     const bal = await ethers.provider.getBalance(w.address);
-    console.log(`${r.padEnd(10)} ${w.address} ${ethers.formatEther(bal)} HBAR, weight ${await registry.weightOf(w.address)} bps`);
+    const newcomer = await registry.isNewcomer(w.address);
+    console.log(
+      `${r.padEnd(10)} ${w.address} ${ethers.formatEther(bal)} HBAR, weight ${await registry.weightOf(w.address)} bps${newcomer ? " (newcomer)" : ""}`,
+    );
   }
   const n = Number(await market.marketCount());
   for (let id = Math.max(1, n - 4); id <= n; id++) {
     const m = await market.getMarket(id);
-    console.log(`#${id} state ${m.state} ${m.hbarToStable ? "sell" : "buy"} P=${Number(m.probBps) / 100}%`);
+    const st = ["none", "open", "closed", "resolved", "refunded"][Number(m.state)];
+    const dec = Number(m.state) >= 2 && Number(m.state) <= 3 ? (m.approved ? (m.executed ? " approved+executed" : " approved") : " blocked") : "";
+    console.log(`#${id} ${st}${dec} ${m.hbarToStable ? "sell" : "buy"} P=${Number(m.probBps) / 100}%`);
   }
 }
 

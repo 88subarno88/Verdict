@@ -6,25 +6,47 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ethers } from "ethers";
-import type { VerdictMarket } from "../typechain-types";
-import { GAS, appendLog } from "../scripts/hedera";
+import type { VerdictMarketV2 } from "../typechain-types";
+import { GAS, VERDICT_LOG, appendLog } from "../scripts/hedera";
 import { publish, readTopic, clip, type Hcs } from "./hcs";
 
-export type Proposal = { side: "sell" | "buy"; amount: string; reason: string; by: string };
+/**
+ * venue: where the approved trade runs. "hedera" (default) = the keeper executes it
+ * through the GuardedVault; "unichain" / "tachi" = the approval is carried to that
+ * chain as a signed Verdict and is NOT executed on Hedera (one approval, one venue).
+ */
+export type Venue = "hedera" | "unichain" | "tachi";
+export type Proposal = { side: "sell" | "buy"; amount: string; reason: string; by: string; venue?: Venue };
 
-/** keccak256 of the canonical JSON (fixed key order). */
+/** keccak256 of the canonical JSON (fixed key order; venue only when not Hedera, so v1 hashes still verify). */
 export const actionHashOf = (p: Proposal) =>
-  ethers.id(JSON.stringify({ side: p.side, amount: p.amount, reason: p.reason, by: p.by }));
+  ethers.id(
+    JSON.stringify({
+      side: p.side,
+      amount: p.amount,
+      reason: p.reason,
+      by: p.by,
+      ...(p.venue && p.venue !== "hedera" ? { venue: p.venue } : {}),
+    }),
+  );
+
+const asProposal = (c: any): Proposal => ({
+  side: c.side,
+  amount: String(c.amount),
+  reason: String(c.reason ?? ""),
+  by: String(c.by ?? ""),
+  ...(c.venue && c.venue !== "hedera" ? { venue: c.venue as Venue } : {}),
+});
 
 /** Propose on-chain, then publish the readable proposal to HCS. Returns the market id. */
 export async function proposeAction(
-  market: VerdictMarket,
+  market: VerdictMarketV2,
   hcs: Hcs,
   topicId: string,
   p: Proposal,
   opts: { subsidyHbar?: string; extra?: Record<string, unknown> } = {},
 ): Promise<{ id: number; tx: string; seq: number }> {
-  const proposal: Proposal = { ...p, reason: clip(p.reason, 400) };
+  const proposal: Proposal = asProposal({ ...p, reason: clip(p.reason, 400) });
   const sell = proposal.side === "sell";
   const maxAmountIn = ethers.parseUnits(proposal.amount, sell ? 8 : 6);
   const actionHash = actionHashOf(proposal);
@@ -37,7 +59,7 @@ export async function proposeAction(
   const m = await market.getMarket(id);
   const msg = { k: "proposal" as const, id, ...proposal, ...(opts.extra ?? {}), hash: actionHash, closesAt: Number(m.closesAt), tx: tx.hash };
   const seq = await publish(hcs, topicId, msg);
-  appendLog("verdict-log", { ...msg, hcsSeq: seq });
+  appendLog(VERDICT_LOG, { ...msg, hcsSeq: seq });
   return { id, tx: tx.hash, seq };
 }
 
@@ -59,7 +81,7 @@ export async function findProposal(
   } catch {
     // mirror node hiccup: fall back to the local log
   }
-  const local = path.join(__dirname, "..", "deployments", "verdict-log.jsonl");
+  const local = path.join(__dirname, "..", "deployments", `${VERDICT_LOG}.jsonl`);
   if (candidates.length === 0 && fs.existsSync(local)) {
     for (const line of fs.readFileSync(local, "utf8").split("\n")) {
       if (!line.includes('"proposal"')) continue;
@@ -68,9 +90,9 @@ export async function findProposal(
     }
   }
   for (const c of candidates) {
-    const p: Proposal = { side: c.side, amount: String(c.amount), reason: String(c.reason ?? ""), by: String(c.by ?? "") };
+    const p = asProposal(c);
     if (actionHashOf(p) === actionHash) return { proposal: p, verified: true };
   }
   const c = candidates[0];
-  return c ? { proposal: { side: c.side, amount: String(c.amount), reason: String(c.reason ?? ""), by: String(c.by ?? "") }, verified: false } : null;
+  return c ? { proposal: asProposal(c), verified: false } : null;
 }

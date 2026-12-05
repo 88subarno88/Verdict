@@ -1,101 +1,104 @@
 import { ethers, network } from "hardhat";
-import {
-  GAS,
-  tinybar,
-  usdc,
-  loadDeployment,
-  saveDeployment,
-  hashscanContract,
-  hashscanTx,
-} from "./hedera";
+import { GAS, tinybar, usdc, loadDeployment, saveDeployment, hashscanContract, hashscanTx } from "./hedera";
 import { connectHcs, createTopic, publish, hashscanTopic } from "../runner/hcs";
+import { roleWallet } from "../runner/wallets";
 
 /**
- * Deploys PriceOracle, ForecasterRegistry and VerdictMarket next to the existing
- * GuardedVault, makes the market the vault's agent, creates the HCS audit topic,
- * and records everything under "verdict" in deployments/hederaTestnet.json.
+ * Deploys Verdict v2 (ForecasterRegistryV2 + VerdictMarketV2) next to the existing
+ * GuardedVault and PriceOracle, makes the v2 market the vault's agent, marks the
+ * house forecasters as known agents (not newcomers), creates a fresh HCS audit
+ * topic (v2 market ids restart at 1), and records everything under "verdictV2"
+ * in deployments/hederaTestnet.json. v1 stays under "verdict" as history.
  *
- * The policy (the owner's risk settings) comes from env, with testnet defaults:
- *   VERDICT_THRESHOLD_BPS=7500  VERDICT_MAX_DD_BPS=100 (1%)  VERDICT_HORIZON=3600
- *   VERDICT_WINDOW=180  VERDICT_MIN_FORECASTERS=1 (raise to 2 once the Claude forecasters run)
- * Set FORCE=1 to deploy a fresh set over an existing one.
+ * Policy from env, with testnet defaults:
+ *   VERDICT_THRESHOLD_BPS=7500 VERDICT_FULL_SIZE_BPS=9500 VERDICT_MAX_DD_BPS=100 (1%)
+ *   VERDICT_HORIZON=3600 VERDICT_WINDOW=180 VERDICT_MIN_FORECASTERS=2 VERDICT_NEWCOMER_SHARE_BPS=1500
+ * Set FORCE=1 to deploy a fresh v2 over an existing one.
  */
 async function main() {
   if (network.name !== "hederaTestnet") throw new Error("Run with --network hederaTestnet");
   const dep = loadDeployment();
-  if (dep.verdict && !process.env.FORCE) throw new Error("Verdict already deployed; set FORCE=1 to redeploy");
+  if (!dep.verdict) throw new Error("expects the v1 deployment (vault agent + oracle) to exist");
+  if (dep.verdictV2 && !process.env.FORCE) throw new Error("Verdict v2 already deployed; set FORCE=1 to redeploy");
   const [owner] = await ethers.getSigners();
   const env = (k: string, d: string) => process.env[k] || d;
 
   const policy = {
     thresholdBps: Number(env("VERDICT_THRESHOLD_BPS", "7500")),
+    fullSizeBps: Number(env("VERDICT_FULL_SIZE_BPS", "9500")),
     maxDrawdownBps: Number(env("VERDICT_MAX_DD_BPS", "100")),
     kBps: Number(env("VERDICT_K_BPS", "5000")),
-    minForecasters: Number(env("VERDICT_MIN_FORECASTERS", "1")),
-    maxForecasters: 10,
+    newcomerShareBps: Number(env("VERDICT_NEWCOMER_SHARE_BPS", "1500")),
+    minForecasters: Number(env("VERDICT_MIN_FORECASTERS", "2")),
     fastLanePerDay: 3,
+    derisk: env("VERDICT_DERISK", "1") === "1",
     forecastWindow: Number(env("VERDICT_WINDOW", "180")),
     horizon: Number(env("VERDICT_HORIZON", "3600")),
     execWindow: 900,
     maxPriceAge: 300,
+    resolveGrace: 86_400,
     minStake: tinybar(1),
     minTotalStake: tinybar(2),
-    influenceCap: tinybar(20),
+    influenceCap: tinybar(10),
     fastLaneHbar: tinybar(5),
     fastLaneStable: usdc(2),
   };
-  const prior = { n0: 5, s0Bps: 1000, cMinBps: 100 };
+  const prior = { s0Bps: 5000, cMinBps: 100, kappa: 4, priorStake: tinybar(50), veteranStake: tinybar(30) };
+  const oracleAddr = dep.verdict.oracle; // reused: same reporter, same price trail
 
-  const oracle = await (await ethers.getContractFactory("PriceOracle")).deploy(owner.address, { gasLimit: GAS.deploy });
-  await oracle.waitForDeployment();
-  console.log("PriceOracle", await oracle.getAddress());
-
-  const registry = await (await ethers.getContractFactory("ForecasterRegistry")).deploy(prior, { gasLimit: GAS.deploy });
+  const registry = await (await ethers.getContractFactory("ForecasterRegistryV2")).deploy(prior, { gasLimit: GAS.deploy });
   await registry.waitForDeployment();
-  console.log("ForecasterRegistry", await registry.getAddress());
+  const registryAddr = await registry.getAddress();
+  console.log("ForecasterRegistryV2", registryAddr);
 
   const market = await (
-    await ethers.getContractFactory("VerdictMarket")
-  ).deploy(dep.vault, await oracle.getAddress(), await registry.getAddress(), 10n ** 8n, owner.address, owner.address, policy, {
-    gasLimit: GAS.deployMarket,
-  });
+    await ethers.getContractFactory("VerdictMarketV2")
+  ).deploy(dep.vault, oracleAddr, registryAddr, 10n ** 8n, owner.address, owner.address, policy, { gasLimit: GAS.deployMarket });
   await market.waitForDeployment();
   const marketAddr = await market.getAddress();
-  console.log("VerdictMarket", marketAddr, hashscanContract(marketAddr));
+  console.log("VerdictMarketV2", marketAddr, hashscanContract(marketAddr));
 
-  const tx1 = await registry.setMarket(marketAddr, true, { gasLimit: GAS.admin });
-  await tx1.wait();
+  const txs: Record<string, string> = {};
+  txs.setMarket = (await (await registry.setMarket(marketAddr, true, { gasLimit: GAS.admin })).wait())!.hash;
+  for (const role of ["quant", "analyst", "contrarian"] as const) {
+    const tx = await registry.setTrusted(roleWallet(role).address, true, { gasLimit: GAS.admin });
+    await tx.wait();
+    txs[`trust_${role}`] = tx.hash;
+  }
   const vault = await ethers.getContractAt("GuardedVault", dep.vault);
-  const tx2 = await vault.setAgent(marketAddr, { gasLimit: GAS.admin });
-  await tx2.wait();
-  console.log("vault agent ->", await vault.agent(), hashscanTx(tx2.hash));
+  const setAgent = await vault.setAgent(marketAddr, { gasLimit: GAS.admin });
+  await setAgent.wait();
+  txs.setAgent = setAgent.hash;
+  console.log("vault agent ->", await vault.agent(), hashscanTx(setAgent.hash));
 
   const hcs = await connectHcs();
   try {
-    const topicId = await createTopic(hcs, "Verdict audit trail");
+    const topicId = await createTopic(hcs, "Verdict v2 audit trail");
     const seq = await publish(hcs, topicId, {
       k: "deploy",
+      v: 2,
       market: marketAddr,
       vault: dep.vault,
-      oracle: await oracle.getAddress(),
-      registry: await registry.getAddress(),
+      oracle: oracleAddr,
+      registry: registryAddr,
       thetaBps: policy.thresholdBps,
       maxDdBps: policy.maxDrawdownBps,
       horizon: policy.horizon,
+      v1: { market: dep.verdict.market, topic: dep.verdict.topicId },
     });
     console.log("HCS topic", topicId, hashscanTopic(topicId), "seq", seq);
 
     saveDeployment({
       ...dep,
-      verdict: {
-        oracle: await oracle.getAddress(),
-        registry: await registry.getAddress(),
+      verdictV2: {
+        oracle: oracleAddr,
+        registry: registryAddr,
         market: marketAddr,
         topicId,
         policy: Object.fromEntries(Object.entries(policy).map(([k, v]) => [k, v.toString()])),
-        prior,
+        prior: Object.fromEntries(Object.entries(prior).map(([k, v]) => [k, v.toString()])),
         deployedAt: new Date().toISOString(),
-        txs: { setMarket: tx1.hash, setAgent: tx2.hash },
+        txs,
       },
     });
   } finally {

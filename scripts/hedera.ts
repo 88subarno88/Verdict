@@ -37,7 +37,8 @@ export const GAS = {
   close: 400_000n,
   push: 300_000n,
   execute: 4_500_000n, // the vault swap plus the market's own bookkeeping
-  resolve: 3_000_000n, // loops over forecasters, one registry write each
+  resolve: 600_000n, // O(1) in v2: running sums, no loop
+  record: 1_500_000n, // recordForecasts: one registry write per forecast
   claim: 400_000n,
 };
 
@@ -57,16 +58,29 @@ export type VerdictDeployment = {
   [k: string]: unknown;
 };
 
-export function loadDeployment(): { vault: string; verdict?: VerdictDeployment; [k: string]: unknown } {
+export function loadDeployment(): {
+  vault: string;
+  verdict?: VerdictDeployment;
+  verdictV2?: VerdictDeployment;
+  [k: string]: unknown;
+} {
   if (!fs.existsSync(DEPLOY_FILE)) throw new Error(`No deployment at ${DEPLOY_FILE}; run npm run deploy:testnet first`);
   return JSON.parse(fs.readFileSync(DEPLOY_FILE, "utf8"));
 }
 
-export function loadVerdict(): { vault: string; verdict: VerdictDeployment } {
+/**
+ * The live Verdict deployment: v2 (VerdictMarketV2 + ForecasterRegistryV2, its own
+ * HCS topic and log). v1 (deployed Dec 3, markets #1-#7) is kept as `legacy`,
+ * read-only history.
+ */
+export function loadVerdict(): { vault: string; verdict: VerdictDeployment; legacy?: VerdictDeployment } {
   const dep = loadDeployment();
-  if (!dep.verdict) throw new Error("No Verdict deployment; run npm run deploy:verdict first");
-  return dep as { vault: string; verdict: VerdictDeployment };
+  if (!dep.verdictV2) throw new Error("No Verdict v2 deployment; run npm run deploy:verdict first");
+  return { vault: dep.vault, verdict: dep.verdictV2, legacy: dep.verdict };
 }
+
+/** Local mirror of the v2 HCS topic (v1's is deployments/verdict-log.jsonl; market ids restart at 1). */
+export const VERDICT_LOG = "verdict2-log";
 
 /** Append one JSON line to deployments/<name>.jsonl (a local mirror of what goes to HCS). */
 export function appendLog(name: string, line: Record<string, unknown>) {
