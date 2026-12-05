@@ -1,10 +1,13 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import type { Signer } from "ethers";
-import { decodeGateError, hookData, remainingOf, revertData, signVerdict, type VerdictMsg } from "../runner/attest";
+import { decodeGateError, hookData, remainingOf, revertData, signVerdict, verdictKey, type VerdictMsg } from "../runner/attest";
 import { MAX_SQRT_PRICE, MIN_SQRT_PRICE, NO_CLAIMS, mineHookSalt, sortTokens } from "../runner/v4";
 
 const E18 = 10n ** 18n;
+// the deciding market (Hedera testnet, VerdictMarketV2): part of every Verdict and of its spending key
+const SRC = { sourceChainId: 296n, market: "0x00000000000000000000000000000000000c0ffe" };
+const keyOf = (marketId: bigint, src = SRC) => verdictKey({ ...src, marketId });
 
 async function gateError(p: Promise<unknown>): Promise<string> {
   try {
@@ -34,7 +37,9 @@ describe("Verdict attestation on Uniswap v4 (VerdictHook)", () => {
 
     const deployer = await (await ethers.getContractFactory("HookDeployer")).deploy();
     const Hook = await ethers.getContractFactory("VerdictHook");
-    const initCode = (await Hook.getDeployTransaction(await pm.getAddress(), attester.address, risk)).data;
+    const initCode = (
+      await Hook.getDeployTransaction(await pm.getAddress(), attester.address, risk, owner.address, await swapRouter.getAddress())
+    ).data;
     const { salt, address } = mineHookSalt(await deployer.getAddress(), initCode);
     await deployer.deploy(salt, initCode);
     const hook = Hook.attach(address) as Awaited<ReturnType<typeof Hook.deploy>>;
@@ -53,6 +58,7 @@ describe("Verdict attestation on Uniswap v4 (VerdictHook)", () => {
     const chainId = (await ethers.provider.getNetwork()).chainId;
     const verdict = async (o: Partial<VerdictMsg> = {}) => {
       const v: VerdictMsg = {
+        ...SRC,
         marketId: 7n,
         actionHash: ethers.id("sell <= 10 HBAR"),
         side: 1,
@@ -71,7 +77,7 @@ describe("Verdict attestation on Uniswap v4 (VerdictHook)", () => {
         NO_CLAIMS,
         data,
       );
-    return { pm, hook, key, agent, stranger, attester, verdict, swap, risk: a.attach(risk) as typeof a };
+    return { pm, hook, key, agent, stranger, owner, attester, verdict, swap, risk: a.attach(risk) as typeof a };
   }
 
   it("lands on an address whose flags enable only beforeSwap", async () => {
@@ -85,12 +91,15 @@ describe("Verdict attestation on Uniswap v4 (VerdictHook)", () => {
     const before = await risk.balanceOf(agent.address);
     await expect(swap(agent, true, 6n * E18, data)).to.emit(hook, "VerdictUsed").withArgs(7n, v.actionHash, agent.address, 1, 6n * E18, 6n * E18);
     expect(before - (await risk.balanceOf(agent.address))).to.equal(6n * E18);
-    expect(await hook.spent(7n)).to.equal(6n * E18);
+    expect(await hook.spent(keyOf(7n))).to.equal(6n * E18);
     // what the demo scripts compute off-chain: signature + expiry + spent
-    const sig = ethers.AbiCoder.defaultAbiCoder().decode(["tuple(uint256,bytes32,uint8,uint256,uint64,address)", "bytes"], data)[1] as string;
+    const sig = ethers.AbiCoder.defaultAbiCoder().decode(
+      ["tuple(uint256,address,uint256,bytes32,uint8,uint256,uint64,address)", "bytes"],
+      data,
+    )[1] as string;
     const chainId = (await ethers.provider.getNetwork()).chainId;
     const hookAddr = await hook.getAddress();
-    expect(remainingOf(v, sig, chainId, hookAddr, attester.address, await hook.spent(7n), await now())).to.equal(4n * E18);
+    expect(remainingOf(v, sig, chainId, hookAddr, attester.address, await hook.spent(keyOf(7n)), await now())).to.equal(4n * E18);
     expect(remainingOf(v, sig, chainId, hookAddr, agent.address, 0n, await now())).to.equal(0n); // not the attester
     expect(remainingOf(v, sig, 1n, hookAddr, attester.address, 0n, await now())).to.equal(0n); // other chain
     // the rest of the approval can still be used, but not more
@@ -127,7 +136,33 @@ describe("Verdict attestation on Uniswap v4 (VerdictHook)", () => {
     const { stranger, verdict, swap, hook } = await deploy();
     const { data } = await verdict({ side: 0, agent: ethers.ZeroAddress, marketId: 9n });
     await swap(stranger, false, 2n * E18, data);
-    expect(await hook.spent(9n)).to.equal(2n * E18);
+    expect(await hook.spent(keyOf(9n))).to.equal(2n * E18);
+  });
+
+  it("market ids of different deciding markets (v1, v2) have separate budgets", async () => {
+    const { agent, verdict, swap, hook } = await deploy();
+    const v2 = await verdict({ maxAmountIn: 2n * E18 });
+    await swap(agent, true, 2n * E18, v2.data);
+    expect(await gateError(swap(agent, true, 1n, v2.data))).to.equal("OverBudget(1, 0)");
+    // same id 7, but decided by another market contract: its own approval, its own budget
+    const other = { sourceChainId: 296n, market: "0x0000000000000000000000000000000000000bad" };
+    const v1 = await verdict({ ...other, maxAmountIn: 2n * E18 });
+    await swap(agent, true, 2n * E18, v1.data);
+    expect(await hook.spent(keyOf(7n, other))).to.equal(2n * E18);
+  });
+
+  it("only routers the owner allows may swap through the hook", async () => {
+    const { pm, hook, key, agent, owner, verdict } = await deploy();
+    const { data } = await verdict();
+    const rogue = await (await ethers.getContractFactory("PoolSwapTest")).deploy(pm);
+    const a0 = await ethers.getContractAt("TestERC20", key.currency0);
+    await a0.connect(agent).approve(rogue, ethers.MaxUint256);
+    const viaRogue = () =>
+      rogue.connect(agent).swap(key, { zeroForOne: true, amountSpecified: -E18, sqrtPriceLimitX96: MIN_SQRT_PRICE + 1n }, NO_CLAIMS, data);
+    expect(await gateError(viaRogue())).to.equal(`RouterNotAllowed(${await rogue.getAddress()})`);
+    await expect(hook.connect(agent).setRouter(await rogue.getAddress(), true)).to.be.revertedWithCustomError(hook, "NotOwner");
+    await hook.connect(owner).setRouter(await rogue.getAddress(), true);
+    await viaRogue();
   });
 });
 
@@ -150,6 +185,7 @@ describe("Verdict attestation on Tachi (VerdictGatedVault)", () => {
     const addr = await vault.getAddress();
     const sign = async (o: Partial<VerdictMsg> = {}, by: Signer = attester) => {
       const v: VerdictMsg = {
+        ...SRC,
         marketId: 3n,
         actionHash: ethers.id("buy with <= 50 USD"),
         side: 0,
@@ -169,7 +205,7 @@ describe("Verdict attestation on Tachi (VerdictGatedVault)", () => {
     const before = await risk.balanceOf(vault);
     await expect(vault.connect(agent).trade(v, sig, false, 50n * E18, 1n)).to.emit(vault, "Traded");
     expect((await risk.balanceOf(vault)) - before).to.be.greaterThan(0n);
-    expect(await vault.spent(3n)).to.equal(50n * E18);
+    expect(await vault.spent(keyOf(3n))).to.equal(50n * E18);
   });
 
   it("rejects a non-agent, a bad signature, too much, the wrong side and a replay", async () => {

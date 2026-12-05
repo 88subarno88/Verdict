@@ -1,18 +1,28 @@
 /**
  * Verdict attestations: the market's decision, signed so other chains can enforce it.
  *
- * After a VerdictMarket on Hedera approves an action, the attester key signs an
+ * After a VerdictMarketV2 on Hedera approves an action, the attester key signs an
  * EIP-712 "Verdict" for one consumer contract on one chain (the Uniswap v4
  * VerdictHook, the Tachi VerdictGatedVault). The consumer checks the signature,
  * expiry, side, agent and size on-chain (contracts/attest/VerdictGate.sol).
  *
- * The signer refuses markets that were not approved (open, refunded/blocked),
- * so a blocked action can never get a valid attestation.
+ * The signer refuses (NotApprovedError):
+ *   - markets that were not approved (open, blocked, refunded): a blocked action
+ *     can never get a valid attestation;
+ *   - approvals already executed on Hedera, or whose verified proposal names a
+ *     different venue: one approval, one venue;
+ *   - approvals whose execution window has passed. The expiry IS the end of that
+ *     window, so an old approval can't be re-signed with a fresh expiry.
+ * The Verdict names its source chain and market contract, so market ids of
+ * different deployments (v1, v2) never share a budget on a consumer.
  */
 import { ethers } from "ethers";
-import type { VerdictMarket } from "../typechain-types";
+import type { VerdictMarketV2 } from "../typechain-types";
+import { findProposal, type Venue } from "./proposals";
 
 export type VerdictMsg = {
+  sourceChainId: bigint;
+  market: string;
   marketId: bigint;
   actionHash: string;
   side: number; // 0 = buy the risk asset, 1 = sell it
@@ -23,6 +33,8 @@ export type VerdictMsg = {
 
 export const VERDICT_TYPES: Record<string, ethers.TypedDataField[]> = {
   Verdict: [
+    { name: "sourceChainId", type: "uint256" },
+    { name: "market", type: "address" },
     { name: "marketId", type: "uint256" },
     { name: "actionHash", type: "bytes32" },
     { name: "side", type: "uint8" },
@@ -39,13 +51,17 @@ export const verdictDomain = (chainId: bigint | number, consumer: string): ether
   verifyingContract: consumer,
 });
 
+/** The key a consumer tracks spending under: keccak256(abi.encode(sourceChainId, market, marketId)). */
+export const verdictKey = (v: Pick<VerdictMsg, "sourceChainId" | "market" | "marketId">) =>
+  ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(["uint256", "address", "uint256"], [v.sourceChainId, v.market, v.marketId]));
+
 export async function signVerdict(signer: ethers.Signer, chainId: bigint | number, consumer: string, v: VerdictMsg): Promise<string> {
   return signer.signTypedData(verdictDomain(chainId, consumer), VERDICT_TYPES, v);
 }
 
 /**
  * What is left of a Verdict on a consumer: 0 unless the attester signed it and it
- * has not expired, else maxAmountIn minus what the consumer's `spent(marketId)` says.
+ * has not expired, else maxAmountIn minus what the consumer's `spent(verdictKey(v))` says.
  * (Done off-chain to keep the consumers small: Tachi caps a deploy at 1M gas.)
  */
 export function remainingOf(v: VerdictMsg, sig: string, chainId: bigint | number, consumer: string, attester: string, spent: bigint, now = Date.now() / 1000): bigint {
@@ -59,47 +75,60 @@ export function remainingOf(v: VerdictMsg, sig: string, chainId: bigint | number
   return v.maxAmountIn > spent ? v.maxAmountIn - spent : 0n;
 }
 
+const VERDICT_TUPLE =
+  "tuple(uint256 sourceChainId, address market, uint256 marketId, bytes32 actionHash, uint8 side, uint256 maxAmountIn, uint64 expiry, address agent)";
+
 /** hookData for the Uniswap v4 VerdictHook: abi.encode(Verdict, signature). */
 export function hookData(v: VerdictMsg, sig: string): string {
-  return ethers.AbiCoder.defaultAbiCoder().encode(
-    ["tuple(uint256 marketId, bytes32 actionHash, uint8 side, uint256 maxAmountIn, uint64 expiry, address agent)", "bytes"],
-    [v, sig],
-  );
+  return ethers.AbiCoder.defaultAbiCoder().encode([VERDICT_TUPLE, "bytes"], [v, sig]);
 }
 
-/** Market states (VerdictMarket.State). */
-const APPROVED = 2n;
-const RESOLVED = 4n;
+/** VerdictMarketV2.State */
+const CLOSED = 2n;
+const RESOLVED = 3n;
 
 export class NotApprovedError extends Error {}
 
 /**
- * Build the Verdict for an approved Hedera market, with its size rescaled from
- * Hedera units (tinybars for a sell, 6-dp USDC for a buy) to the consumer's
- * input token (18 dp by default).
+ * Build the Verdict for an approved, unexecuted Hedera market, with its size
+ * rescaled from Hedera units (tinybars for a sell, 6-dp USDC for a buy) to the
+ * consumer's input token (18 dp by default). With `venue` + `topicId`, the
+ * market's verified HCS proposal must name that venue.
  */
 export async function verdictFromMarket(
-  market: VerdictMarket,
+  market: VerdictMarketV2,
   id: bigint,
-  o: { agent: string; ttlSec?: number; decimalsIn?: number; now?: number },
+  o: { agent: string; decimalsIn?: number; now?: number; sourceChainId?: bigint; venue?: Venue; topicId?: string },
 ): Promise<{ v: VerdictMsg; sell: boolean; hederaAmountIn: bigint; probBps: number }> {
   const m = await market.getMarket(id);
   const state = BigInt(m.state);
-  if (state < APPROVED || state > RESOLVED) {
-    throw new NotApprovedError(`market #${id} was not approved (state ${state}); refusing to sign`);
+  if (state !== CLOSED || !m.approved) {
+    throw new NotApprovedError(`market #${id} was not approved (state ${state}, approved ${m.approved}); refusing to sign`);
+  }
+  if (m.executed) throw new NotApprovedError(`market #${id} already executed on Hedera; one approval, one venue`);
+  const pol = await market.getPolicy(id);
+  const deadline = Number(m.closesAt) + Number(pol.execWindow);
+  const now = o.now ?? Math.floor(Date.now() / 1000);
+  if (now > deadline) throw new NotApprovedError(`market #${id}: its execution window ended at ${deadline}`);
+  if (o.venue && o.topicId) {
+    const opened = Number(m.closesAt) - Number(pol.forecastWindow);
+    const found = await findProposal(o.topicId, Number(id), m.actionHash, [opened - 120, Number(m.closesAt)]);
+    const venue = found?.verified ? (found.proposal.venue ?? "hedera") : null;
+    if (venue !== o.venue) throw new NotApprovedError(`market #${id} was proposed for venue ${venue ?? "(unverified)"}, not ${o.venue}`);
   }
   const sell = m.hbarToStable;
   const from = sell ? 8 : 6;
   const to = o.decimalsIn ?? 18;
   const scaled = to >= from ? m.amountIn * 10n ** BigInt(to - from) : m.amountIn / 10n ** BigInt(from - to);
-  const now = o.now ?? Math.floor(Date.now() / 1000);
   return {
     v: {
+      sourceChainId: o.sourceChainId ?? 296n,
+      market: await market.getAddress(),
       marketId: id,
       actionHash: m.actionHash,
       side: sell ? 1 : 0,
       maxAmountIn: scaled,
-      expiry: BigInt(now + (o.ttlSec ?? 3600)),
+      expiry: BigInt(deadline),
       agent: o.agent,
     },
     sell,
@@ -108,15 +137,16 @@ export async function verdictFromMarket(
   };
 }
 
-/** The newest market in a state range (approved..resolved = 2..4, refunded/blocked = 5); 0 if none. */
-export async function latestMarket(market: VerdictMarket, states: bigint[]): Promise<bigint> {
+/** The newest market that is approved and still signable, or the newest blocked one; 0 if none. */
+export async function latestMarket(market: VerdictMarketV2, kind: "approved" | "blocked"): Promise<bigint> {
   for (let i = await market.marketCount(); i >= 1n; i--) {
-    if (states.includes(BigInt((await market.getMarket(i)).state))) return i;
+    const m = await market.getMarket(i);
+    const st = BigInt(m.state);
+    if (kind === "approved" && st === CLOSED && m.approved && !m.executed) return i;
+    if (kind === "blocked" && (st === CLOSED || st === RESOLVED) && !m.approved) return i;
   }
   return 0n;
 }
-export const APPROVED_STATES = [2n, 3n, 4n];
-export const BLOCKED_STATES = [5n];
 
 /** Decode a VerdictGate / VerdictHook revert, including v4's WrappedError around hook reverts. */
 const GATE_ERRORS = new ethers.Interface([
@@ -129,6 +159,7 @@ const GATE_ERRORS = new ethers.Interface([
   "error NotAgent()",
   "error ExactInputOnly()",
   "error NotRiskPool()",
+  "error RouterNotAllowed(address router)",
   "error WrappedError(address target, bytes4 selector, bytes reason, bytes details)",
 ]);
 

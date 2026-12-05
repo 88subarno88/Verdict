@@ -1,6 +1,6 @@
 # Feedback on building with Uniswap v4
 
-From building [`VerdictHook`](contracts/uniswap/VerdictHook.sol), a `beforeSwap` hook that lets an agent swap only with a signed approval from a forecasting market. Built with Hardhat 2 + ethers 6, `@uniswap/v4-core@1.0.2` from npm, tested locally and on a fork of Unichain Sepolia, deployed on Unichain Sepolia.
+From building [`VerdictHook`](contracts/uniswap/VerdictHook.sol), a `beforeSwap` hook that lets an agent swap only with a signed approval from a forecasting market. Built with Hardhat 2 + ethers 6, `@uniswap/v4-core@1.0.2` from npm, tested locally against a real v4 `PoolManager` and on a fork of Unichain Sepolia (live Unichain Sepolia run pending testnet ETH; transactions will be listed in the README).
 
 ## What worked well
 - **The deployments page** lists `PoolSwapTest` and `PoolModifyLiquidityTest` for every testnet. Being able to use Uniswap's own routers instead of writing an unlock-callback router saved real time. The `.md` version of the page (`/docs/protocols/v4/deployments.md`) was easy to read from scripts.

@@ -23,19 +23,36 @@ import {VerdictGate, Verdict} from "../attest/VerdictGate.sol";
 /// The agent is bound to tx.origin: a router (PoolSwapTest, Universal Router)
 /// is msg.sender here and hides the caller. tx.origin is only used to say *who*
 /// may use an approval; the tokens are still paid by whoever the router charges.
+/// Only routers the owner allows may swap, so an arbitrary contract the agent
+/// happens to call can't spend the agent's approvals through its own router.
+///
+/// Scope (disclosed): the hook gates THIS pool. An agent that holds its own keys
+/// could trade the same pair elsewhere; to bind the agent itself, its funds must
+/// sit in a contract whose only trade path is gated (as VerdictGatedVault does).
 contract VerdictHook is IHooks, VerdictGate {
     IPoolManager public immutable poolManager;
     /// @notice the asset whose exposure the market priced (side 0 = buy it, 1 = sell it)
     Currency public immutable risk;
+    address public immutable owner;
+    mapping(address => bool) public allowedRouter;
 
+    event RouterSet(address indexed router, bool allowed);
+
+    error NotOwner();
+    error RouterNotAllowed(address router);
     error NotPoolManager();
     error ExactInputOnly();
     error NotRiskPool();
     error HookNotImplemented();
 
-    constructor(IPoolManager poolManager_, address attester_, Currency risk_) VerdictGate(attester_) {
+    constructor(IPoolManager poolManager_, address attester_, Currency risk_, address owner_, address router_)
+        VerdictGate(attester_)
+    {
         poolManager = poolManager_;
         risk = risk_;
+        owner = owner_; // the hook is deployed through CREATE2, so msg.sender is the deployer contract
+        allowedRouter[router_] = true;
+        emit RouterSet(router_, true);
         Hooks.validateHookPermissions(
             this,
             Hooks.Permissions({
@@ -57,11 +74,18 @@ contract VerdictHook is IHooks, VerdictGate {
         );
     }
 
-    function beforeSwap(address, PoolKey calldata key, SwapParams calldata params, bytes calldata hookData)
+    function setRouter(address router, bool allowed) external {
+        if (msg.sender != owner) revert NotOwner();
+        allowedRouter[router] = allowed;
+        emit RouterSet(router, allowed);
+    }
+
+    function beforeSwap(address sender, PoolKey calldata key, SwapParams calldata params, bytes calldata hookData)
         external
         returns (bytes4, BeforeSwapDelta, uint24)
     {
         if (msg.sender != address(poolManager)) revert NotPoolManager();
+        if (!allowedRouter[sender]) revert RouterNotAllowed(sender);
         if (params.amountSpecified >= 0) revert ExactInputOnly();
         bool riskIs0 = Currency.unwrap(key.currency0) == Currency.unwrap(risk);
         if (!riskIs0 && Currency.unwrap(key.currency1) != Currency.unwrap(risk)) revert NotRiskPool();

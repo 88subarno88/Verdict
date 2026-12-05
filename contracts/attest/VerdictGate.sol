@@ -2,14 +2,17 @@
 pragma solidity ^0.8.24;
 
 /// @notice A signed verdict: a VerdictMarket on Hedera approved this action at
-/// this size. The attester (the Verdict keeper) signs it only after the market
-/// approved; it is valid on one chain, for one consumer contract (EIP-712 domain).
+/// this size. The attester (the Verdict keeper) signs it only for a market that
+/// is approved and still inside its execution window, for one consumer contract
+/// on one chain (EIP-712 domain), and only for one consumer per market.
 struct Verdict {
-    uint256 marketId; // VerdictMarket id on Hedera testnet
+    uint256 sourceChainId; // chain of the deciding market (296 = Hedera testnet)
+    address market; // the deciding VerdictMarket, so ids of different deployments never collide
+    uint256 marketId; // market id there
     bytes32 actionHash; // the market's actionHash (hash of the proposal text published on HCS)
     uint8 side; // 0 = buy the risk asset, 1 = sell it
     uint256 maxAmountIn; // approved size, in this consumer's input-token units
-    uint64 expiry; // unix seconds
+    uint64 expiry; // unix seconds: the end of the market's execution window
     address agent; // the only address that may use it (0 = any)
 }
 
@@ -21,14 +24,15 @@ struct Verdict {
 /// an approval cannot be replayed or split past its size.
 abstract contract VerdictGate {
     bytes32 public constant VERDICT_TYPEHASH = keccak256(
-        "Verdict(uint256 marketId,bytes32 actionHash,uint8 side,uint256 maxAmountIn,uint64 expiry,address agent)"
+        "Verdict(uint256 sourceChainId,address market,uint256 marketId,bytes32 actionHash,uint8 side,uint256 maxAmountIn,uint64 expiry,address agent)"
     );
     bytes32 private constant DOMAIN_TYPEHASH =
         keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
 
     address public immutable attester;
-    /// @notice input already spent against each market's approval
-    mapping(uint256 => uint256) public spent;
+    /// @notice input already spent against each approval, keyed by
+    ///         keccak256(abi.encode(sourceChainId, market, marketId))
+    mapping(bytes32 => uint256) public spent;
 
     event VerdictUsed(
         uint256 indexed marketId, bytes32 indexed actionHash, address indexed agent, uint8 side, uint256 amount, uint256 spentTotal
@@ -52,8 +56,11 @@ abstract contract VerdictGate {
     }
 
     function verdictDigest(Verdict memory v) public view returns (bytes32) {
-        bytes32 structHash =
-            keccak256(abi.encode(VERDICT_TYPEHASH, v.marketId, v.actionHash, v.side, v.maxAmountIn, v.expiry, v.agent));
+        bytes32 structHash = keccak256(
+            abi.encode(
+                VERDICT_TYPEHASH, v.sourceChainId, v.market, v.marketId, v.actionHash, v.side, v.maxAmountIn, v.expiry, v.agent
+            )
+        );
         return keccak256(abi.encodePacked("\x19\x01", domainSeparator(), structHash));
     }
 
@@ -80,10 +87,11 @@ abstract contract VerdictGate {
         if (block.timestamp > v.expiry) revert Expired(v.expiry);
         if (v.side != side) revert WrongSide(v.side, side);
         if (v.agent != address(0) && v.agent != agent) revert WrongAgent(v.agent, agent);
-        uint256 used = spent[v.marketId];
+        bytes32 key = keccak256(abi.encode(v.sourceChainId, v.market, v.marketId));
+        uint256 used = spent[key];
         uint256 left = v.maxAmountIn > used ? v.maxAmountIn - used : 0;
         if (amount > left) revert OverBudget(amount, left);
-        spent[v.marketId] = used + amount;
+        spent[key] = used + amount;
         emit VerdictUsed(v.marketId, v.actionHash, agent, side, amount, used + amount);
     }
 }
