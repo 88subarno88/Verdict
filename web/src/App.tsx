@@ -10,6 +10,7 @@ import { PriceChart } from "./components/PriceChart";
 import { BetPanel } from "./components/BetPanel";
 import { Leaderboard } from "./components/Leaderboard";
 import { AgentFeed, AuditFeed } from "./components/Feeds";
+import { CrossChain } from "./components/CrossChain";
 import { Backtest } from "./components/Backtest";
 
 function Logo() {
@@ -24,13 +25,13 @@ function Logo() {
 
 function DecisionRow({ m, entries, me, now }: { m: MarketView; entries: ReturnType<typeof useVerdict>["entries"]; me: string | null; now: number }) {
   const [open, setOpen] = useState(false);
-  const v = verdictOf(m, byMarket(entries, m.id));
+  const v = verdictOf(m, byMarket(entries, m));
   const P = m.state === State.Open ? liveP(m) : m.probBps;
   const sized = m.amountIn > 0n ? ` → ${amountIn(m, m.amountIn)}` : "";
   return (
     <>
       <button className="drow" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="id">#{m.id}</span>
+        <span className={`id ${m.version === 1 ? "faint" : ""}`}>{m.label}</span>
         <span className="t">
           <b>{m.sell ? "Sell" : "Buy"}</b> ≤ {amountIn(m, m.maxAmountIn)}
           <span className="muted">{sized}</span>
@@ -68,16 +69,20 @@ export default function App() {
 
   const featured =
     d.markets.find((m) => m.state === State.Open) ??
-    d.markets.find((m) => m.state === State.Approved || m.state === State.Executed) ??
+    d.markets.find((m) => m.state === State.Approved || m.state === State.Executed || m.state === State.Blocked) ??
     d.markets[0];
-  const openMarket = d.markets.find((m) => m.state === State.Open && m.closesAt > now) ?? null;
-  const fv = featured ? verdictOf(featured, byMarket(d.entries, featured.id)) : null;
+  const openMarket = d.markets.find((m) => m.version === 2 && m.state === State.Open && m.closesAt > now) ?? null;
+  const fv = featured ? verdictOf(featured, byMarket(d.entries, featured)) : null;
 
   const resolved = d.markets.filter((m) => m.state === State.Resolved);
-  const blocked = d.markets.filter((m) => m.state === State.Refunded).length;
-  const approved = d.markets.filter((m) => m.state >= State.Approved && m.state !== State.Refunded).length;
-  const within = resolved.filter((m) => m.outcome.withinBudget).length;
+  const decided = d.markets.filter((m) => m.state !== State.Open && m.state !== State.Refunded && m.state !== State.None);
+  const blocked = d.markets.filter((m) => !m.approved && m.state !== State.Open && m.state !== State.None).length;
+  const approved = decided.filter((m) => m.approved).length;
+  // right = an approved trade stayed in budget, or a blocked one would have breached
+  const right = resolved.filter((m) => m.outcome.withinBudget === m.approved).length;
   const pol = v?.policy;
+  const keeperAge = d.keeperSeen ? now - d.keeperSeen : Infinity;
+  const keeperOffline = !d.loading && keeperAge > 15 * 60;
 
   return (
     <div className="wrap">
@@ -86,7 +91,7 @@ export default function App() {
           <Logo />
           <div>
             <h1>Verdict</h1>
-            <p>AI agents shouldn't be trusted. They should be priced.</p>
+            <p>AI agents shouldn't be trusted. They should be priced. A decision market that gates an agent's trades on Hedera.</p>
           </div>
         </div>
         <div className="top-right">
@@ -102,8 +107,9 @@ export default function App() {
         <div>
           <h2>Before this vault's AI agent can trade, a market must price the risk.</h2>
           <p>
-            Claude proposes a trade; a volatility model, two Claude forecasters and anyone with a wallet stake on whether the vault stays inside the owner's risk budget. The trade
-            runs only if the market is confident, sized by that confidence, and wrong forecasters pay.
+            Claude proposes a trade. A volatility model, two Claude forecasters and anyone with a wallet stake on one question: would the vault, with this trade done, stay inside
+            the owner's loss limit? The trade runs only if they are confident enough, sized by that confidence. Every market is settled on what the full trade would have done,
+            blocked or not, so forecasters are paid for good warnings too.
           </p>
         </div>
         <div className="flow">
@@ -115,22 +121,28 @@ export default function App() {
           <div>
             <i>02</i>
             <b>Forecast</b>
-            <span>Stakes on P(stays within {pol ? pct(pol.maxDrawdownBps, 0) : "X"} drawdown)</span>
+            <span>Stakes on the chance the vault stays within a {pol ? pct(pol.maxDrawdownBps, 0) : "X"} loss</span>
           </div>
           <div>
             <i>03</i>
             <b>Decide</b>
-            <span>P ≥ θ runs, sized by (P−θ)/(1−θ); else all refunded</span>
+            <span>Above the owner's bar θ it runs, bigger as confidence grows; below, it is blocked</span>
           </div>
           <div>
             <i>04</i>
             <b>Settle</b>
-            <span>Scored after {pol ? duration(pol.horizon) : "H"}; calibration updates on-chain</span>
+            <span>After {pol ? duration(pol.horizon) : "H"}, even if blocked: accurate forecasters paid, track records updated</span>
           </div>
         </div>
       </section>
 
       {d.error && <div className="banner">{d.error} Retrying…</div>}
+      {keeperOffline && !d.error && (
+        <div className="banner">
+          The keeper (the operator's machine that runs the agents) has been quiet for {d.keeperSeen ? duration(keeperAge) : "a while"}. Everything below is still read live from
+          Hedera; new markets start when it is back.
+        </div>
+      )}
 
       <section className="stats" aria-label="Vault and market summary">
         <div className="stat">
@@ -139,23 +151,25 @@ export default function App() {
           <div className="s num">{v ? `${hbar(v.hbar)} HBAR + ${usdc(v.usdc)} USDC` : " "}</div>
         </div>
         <div className="stat">
-          <label>HBAR exposure</label>
+          <label>Share in HBAR</label>
           <div className="v num">{v ? pct(exposure) : <div className="skeleton" />}</div>
           <div className="s">valued at the real price, not the testnet pool's</div>
         </div>
         <div className="stat">
           <label>HBAR price</label>
           <div className="v num">{usd ? `$${usd.toFixed(5)}` : <div className="skeleton" />}</div>
-          <div className="s">{last ? `HCS #${last.seq} · ${ago(last.at, now)}` : " "}</div>
+          <div className="s num">{last ? `CoinGecko via HCS #${last.seq} · ${ago(last.at, now)}` : " "}</div>
         </div>
         <div className="stat">
           <label>Owner's policy</label>
           <div className="v num">{pol ? `θ ${pct(pol.thresholdBps, 0)}` : <div className="skeleton" />}</div>
-          <div className="s">{pol ? `max drawdown ${pct(pol.maxDrawdownBps, 0)} · ${duration(pol.horizon)} · quorum ${pol.minForecasters}` : " "}</div>
+          <div className="s">
+            {pol ? `loss limit ${pct(pol.maxDrawdownBps, 0)} in ${duration(pol.horizon)} · full size at ${pct(pol.fullSizeBps, 0)} · quorum ${pol.minForecasters}` : " "}
+          </div>
         </div>
         <div className="stat">
           <label>Track record</label>
-          <div className="v num">{d.markets.length ? `${within}/${resolved.length} safe` : <div className="skeleton" />}</div>
+          <div className="v num">{d.markets.length ? `${right}/${resolved.length} right` : <div className="skeleton" />}</div>
           <div className="s">
             {d.markets.length} markets · {approved} approved · {blocked} blocked
           </div>
@@ -167,14 +181,14 @@ export default function App() {
           <section className="panel" aria-labelledby="floor-h">
             <div className="panel-h">
               <h3 id="floor-h">Trading floor</h3>
-              <span className="small muted">{featured?.state === State.Open ? "live" : "latest market"}</span>
+              <span className="small muted">{featured?.state === State.Open ? "live" : featured?.version === 1 ? "latest v1 market" : "latest market"}</span>
             </div>
             <div className="panel-b">
               {featured && fv ? (
                 <>
                   <div className="mkt-head">
                     <h2>
-                      #{featured.id} · {featured.sell ? "Sell" : "Buy"} ≤ {amountIn(featured, featured.maxAmountIn)}
+                      {featured.label} · {featured.sell ? "Sell" : "Buy"} ≤ {amountIn(featured, featured.maxAmountIn)}
                     </h2>
                     <span className={`chip ${fv.tone}`}>{fv.label}</span>
                     <span className="when">{clock(featured.closesAt - featured.policy.forecastWindow)}</span>
@@ -213,7 +227,7 @@ export default function App() {
               <span className="small muted">click a row for the full reasoning</span>
             </div>
             {d.markets.map((m) => (
-              <DecisionRow key={m.id} m={m} entries={d.entries} me={me} now={now} />
+              <DecisionRow key={m.key} m={m} entries={d.entries} me={me} now={now} />
             ))}
           </section>
         </main>
@@ -222,6 +236,7 @@ export default function App() {
           <BetPanel open={openMarket} markets={d.markets} policy={pol ?? null} me={me} setMe={setMe} now={now} onDone={d.refresh} />
           <AgentFeed entries={d.entries} now={now} />
           <Leaderboard forecasters={d.forecasters} markets={d.markets} me={me} />
+          <CrossChain />
           <AuditFeed entries={d.entries} now={now} />
         </aside>
       </div>
@@ -231,13 +246,21 @@ export default function App() {
           <h4>Contracts (Hedera testnet)</h4>
           <ul>
             <li>
-              <a href={links.contract(CONFIG.market)} target="_blank" rel="noreferrer">VerdictMarket</a>: the vault's only agent
+              <a href={links.contract(CONFIG.market)} target="_blank" rel="noreferrer">VerdictMarketV2</a>: the vault's only agent
+              {CONFIG.legacy && (
+                <>
+                  {" "}
+                  (v1:{" "}
+                  <a href={links.contract(CONFIG.legacy.market)} target="_blank" rel="noreferrer">market</a>,{" "}
+                  <a href={links.topic(CONFIG.legacy.topicId)} target="_blank" rel="noreferrer">topic</a>)
+                </>
+              )}
             </li>
             <li>
               <a href={links.contract(CONFIG.vault)} target="_blank" rel="noreferrer">GuardedVault</a>: hard limits, swaps on SaucerSwap
             </li>
             <li>
-              <a href={links.contract(CONFIG.registry)} target="_blank" rel="noreferrer">ForecasterRegistry</a> ·{" "}
+              <a href={links.contract(CONFIG.registry)} target="_blank" rel="noreferrer">ForecasterRegistryV2</a> ·{" "}
               <a href={links.contract(CONFIG.oracle)} target="_blank" rel="noreferrer">PriceOracle</a> ·{" "}
               <a href={links.topic()} target="_blank" rel="noreferrer">HCS topic</a>
             </li>
@@ -249,9 +272,10 @@ export default function App() {
         <div>
           <h4>Known limits</h4>
           <ul>
-            <li>The price reporter, keeper and resolver are one trusted runner; every number it reports is on HCS so it can be checked.</li>
-            <li>The testnet swap pool is off-market, so risk is measured at the real HBAR price.</li>
-            <li>Only executed trades are scored (a blocked trade's outcome is never known).</li>
+            <li>The price reporter, keeper and resolver are one trusted runner (one key); every number it reports is on HCS so it can be checked.</li>
+            <li>The testnet swap pool is off-market, so risk is measured at the real HBAR price and ignores the trade's own price impact.</li>
+            <li>The owner marks the three house forecasters as established; everyone else starts as a newcomer with a capped share of P.</li>
+            <li>The vault owner can still trade directly; the market is the agent, not the owner.</li>
             <li>This page only reads; it never calls an AI model. The agents run on the operator's machine.</li>
           </ul>
         </div>

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchTopic, type Entry } from "./hcs";
+import { fetchAfter, fetchLatest, type Entry } from "./hcs";
 import { loadForecasters, loadMarkets, loadVault, type ForecasterStats, type MarketView, type VaultView } from "./chain";
 import { CONFIG } from "./config";
 
 export type VerdictData = {
-  entries: Entry[];
+  entries: Entry[]; // live (v2) topic, then the v1 history topic, each oldest first
+  keeperSeen: number; // unix time of the newest keeper message (price sample or step); 0 if none
   markets: MarketView[]; // newest first
   vault: VaultView | null;
   forecasters: ForecasterStats[];
@@ -32,6 +33,7 @@ export function useVerdict(): VerdictData {
   const [loading, setLoading] = useState(true);
   const [updatedAt, setUpdatedAt] = useState(0);
   const lastSeq = useRef(0);
+  const legacyLoaded = useRef(false);
   const marketsRef = useRef<MarketView[]>([]);
   const busy = useRef(false);
   const hcsBusy = useRef(false);
@@ -61,12 +63,19 @@ export function useVerdict(): VerdictData {
     if (hcsBusy.current) return false;
     hcsBusy.current = true;
     try {
-      const fresh = (await fetchTopic(lastSeq.current)).filter((e) => e.seq > lastSeq.current);
+      // first load: newest pages only; then poll for what came after
+      const fresh = lastSeq.current === 0 ? await fetchLatest(CONFIG.topicId, 2) : await fetchAfter(CONFIG.topicId, 2, lastSeq.current);
+      const news = fresh.filter((e) => e.seq > lastSeq.current);
+      let old: Entry[] = [];
+      if (!legacyLoaded.current && CONFIG.legacy) {
+        old = await fetchLatest(CONFIG.legacy.topicId, 1, 20).catch(() => []);
+        legacyLoaded.current = true;
+      }
       setHcsError(null);
-      if (fresh.length === 0) return false;
-      lastSeq.current = fresh.at(-1)!.seq;
-      setEntries((prev) => [...prev, ...fresh]);
-      return fresh.some((e) => e.msg.k !== "price" && e.msg.k !== "backfill");
+      if (news.length === 0 && old.length === 0) return false;
+      if (news.length) lastSeq.current = news.at(-1)!.seq;
+      setEntries((prev) => [...prev.filter((e) => e.v === 1), ...old, ...prev.filter((e) => e.v === 2), ...news]);
+      return news.some((e) => e.msg.k !== "price" && e.msg.k !== "backfill");
     } catch (e: any) {
       setHcsError(`Mirror node read failed: ${e?.message ?? e}`);
       return false;
@@ -92,7 +101,9 @@ export function useVerdict(): VerdictData {
     };
   }, [loadHcs, loadChain]);
 
-  return { entries, markets, vault, forecasters, error: hcsError ?? chainError, loading, updatedAt, refresh: loadChain };
+  const live = entries.filter((e) => e.v === 2);
+  const keeperSeen = live.length ? live.at(-1)!.at : 0;
+  return { entries, keeperSeen, markets, vault, forecasters, error: hcsError ?? chainError, loading, updatedAt, refresh: loadChain };
 }
 
 /** Re-render every second (countdowns). */

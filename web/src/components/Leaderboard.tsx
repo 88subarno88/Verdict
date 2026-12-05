@@ -27,7 +27,7 @@ export function Leaderboard({ forecasters, markets, me }: { forecasters: Forecas
           <thead>
             <tr>
               <th>Who</th>
-              <th className="r" title="Calibration weight: multiplies stake when P is aggregated">Weight</th>
+              <th className="r" title="Track-record weight: multiplies stake when P is aggregated">Weight</th>
               <th className="r" title="Mean Brier score over resolved markets (lower is better)">Brier</th>
               <th className="r" title="Net HBAR over settled markets">Net</th>
             </tr>
@@ -41,7 +41,12 @@ export function Leaderboard({ forecasters, markets, me }: { forecasters: Forecas
                     <div className="fname" style={{ fontWeight: 500 }}>
                       <span className="swatch" style={{ background: colorOf(f.address) }} />
                       {nameOf(f.address, me)}
-                      <ModelTag addr={f.address} model={CONFIG.house[f.address] && !["quant", "whale"].includes(CONFIG.house[f.address]) ? "haiku" : undefined} short />
+                      <ModelTag
+                        addr={f.address}
+                        model={CONFIG.house[f.address] && !["quant", "whale", "guest"].includes(CONFIG.house[f.address]) ? "haiku" : undefined}
+                        short
+                      />
+                      {f.newcomer && <span className="tag">new</span>}
                     </div>
                     <div className="wbar" aria-hidden>
                       <div style={{ width: `${f.weightBps / 100}%`, background: colorOf(f.address) }} />
@@ -58,7 +63,8 @@ export function Leaderboard({ forecasters, markets, me }: { forecasters: Forecas
           </tbody>
         </table>
         <p className="small faint" style={{ margin: "10px 0 0" }}>
-          Weight = (n₀·s₀ + Σ(1 − 4·Brier)) / (n₀ + n), clamped. Newcomers start at {pct(1000, 0)}; it is earned by being right, not by staking more.
+          Weight starts at 50% and moves with how much better (or worse) each forecast scored than the market consensus, weighted by stake. Copying the consensus earns
+          nothing; dust bets barely count. Until a wallet has 30 HBAR of resolved forecasts, all newcomers together hold at most a fixed share of P. Net includes the v1 markets.
         </p>
       </div>
     </section>

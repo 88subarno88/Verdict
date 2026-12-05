@@ -2,7 +2,7 @@ import { id as keccakText } from "ethers";
 import { State, type MarketView } from "../lib/chain";
 import { CONFIG, isHouse, links, nameOf } from "../lib/config";
 import { byMarket, type Entry } from "../lib/hcs";
-import { liveP, sizeShare, verdictOf } from "../lib/explain";
+import { liveP, shareFor, verdictOf } from "../lib/explain";
 import { payoutFor } from "../lib/payout";
 import { amountIn, duration, hbar, pct } from "../lib/format";
 
@@ -21,6 +21,7 @@ const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 export function ModelTag({ addr, model, short }: { addr: string; model?: unknown; short?: boolean }) {
   const role = CONFIG.house[addr];
   if (role === "quant") return <span className="tag">{short ? "no LLM" : "maths · no LLM"}</span>;
+  if (role === "guest") return <span className="tag">{short ? "team" : "team test wallet"}</span>;
   if (role === "whale") return <span className="tag" style={{ color: "var(--red)", borderColor: "rgba(242,109,109,0.4)" }}>attack demo</span>;
   if (model) return <span className="tag llm">{short ? "" : "Claude "}{cap(String(model))}</span>;
   if (role) return <span className="tag llm">Claude</span>;
@@ -30,14 +31,18 @@ export function ModelTag({ addr, model, short }: { addr: string; model?: unknown
 /** Recompute the proposal's hash in the browser and compare with the one stored on-chain. */
 function verified(p: Entry | undefined, m: MarketView): boolean | null {
   if (!p) return null;
-  const { side, amount, reason, by } = p.msg as Record<string, unknown>;
-  return keccakText(JSON.stringify({ side, amount: String(amount), reason, by })) === m.actionHash;
+  const { side, amount, reason, by, venue } = p.msg as Record<string, unknown>;
+  const extra = venue && venue !== "hedera" ? { venue } : {};
+  return keccakText(JSON.stringify({ side, amount: String(amount), reason, by, ...extra })) === m.actionHash;
 }
 
 function Phases({ m, now }: { m: MarketView; now: number }) {
   const opened = m.closesAt - m.policy.forecastWindow;
   const refunded = m.state === State.Refunded;
   const resolved = m.state === State.Resolved;
+  const decided = m.state !== State.Open && !refunded;
+  const measuring = m.measureFrom > 0 && !resolved;
+  const left = Math.max(0, m.measureFrom + m.policy.horizon - now);
   const items: { label: string; cls: string }[] = [
     { label: "Proposed", cls: "done" },
     {
@@ -45,23 +50,26 @@ function Phases({ m, now }: { m: MarketView; now: number }) {
       cls: m.state === State.Open ? "now" : "done",
     },
     {
-      label: refunded ? "Blocked · refunded" : m.state >= State.Approved ? "Approved" : "Decision",
-      cls: refunded ? "fail" : m.state >= State.Approved ? "done" : "",
+      label: refunded ? "No quorum · refunded" : decided ? (m.approved ? "Approved" : "Blocked") : "Decision",
+      cls: refunded ? "fail" : decided ? (m.approved ? "done" : "fail") : "",
     },
     {
-      label: m.state >= State.Executed && !refunded ? "Executed" : "Execute",
-      cls: refunded ? "" : m.state >= State.Executed ? "done" : m.state === State.Approved ? "now" : "",
+      label: !decided ? "Execute" : !m.approved ? "Not traded" : m.executed ? "Executed" : resolved ? "Not executed" : "Execute",
+      cls: !decided || !m.approved ? "" : m.executed ? "done" : m.state === State.Approved ? "now" : "",
     },
     {
-      label:
-        m.state === State.Executed
-          ? `Measuring · ${duration(Math.max(0, m.executedAt + m.policy.horizon - now))} left`
-          : resolved
+      label: measuring
+        ? `Measuring · ${duration(left)} left`
+        : resolved
+          ? m.approved
             ? m.outcome.withinBudget
               ? "Within budget"
               : "Breached"
-            : "Resolve",
-      cls: resolved ? (m.outcome.withinBudget ? "done" : "fail") : m.state === State.Executed ? "now" : "",
+            : m.outcome.withinBudget
+              ? "Would've been safe"
+              : "Would've breached"
+          : "Resolve",
+      cls: resolved ? (m.outcome.withinBudget === m.approved ? "done" : "fail") : measuring ? "now" : "",
     },
   ];
   return (
@@ -121,15 +129,14 @@ function NaiveP({ m, P }: { m: MarketView; P: number }) {
   const total = m.forecasts.reduce((a, f) => a + f.stake, 0n);
   if (total === 0n) return null;
   const naive = Number(m.forecasts.reduce((a, f) => a + f.stake * BigInt(f.pBps), 0n) / total);
-  const theta = m.policy.thresholdBps;
-  const naiveShare = sizeShare(naive, theta);
-  const realShare = sizeShare(P, theta);
+  const naiveShare = shareFor(m, naive);
+  const realShare = shareFor(m, P);
   const naiveSize = (m.maxAmountIn * BigInt(Math.round(naiveShare * 10_000))) / 10_000n;
   const realSize = (m.maxAmountIn * BigInt(Math.round(realShare * 10_000))) / 10_000n;
   const fmt = (x: bigint) => amountIn(m, x);
   return (
     <div className="note" style={{ marginTop: 10 }}>
-      Weighted by stake alone (no track-record weights, no influence cap), P would be <b className="num">{pct(naive)}</b>
+      Weighted by stake alone (no track-record weights, no influence cap, no newcomer cap), P would be <b className="num">{pct(naive)}</b>
       {naiveShare > 0 ? (
         <>
           {" "}
@@ -150,7 +157,7 @@ function NaiveP({ m, P }: { m: MarketView; P: number }) {
 }
 
 export function MarketDetail({ m, entries, me, now }: { m: MarketView; entries: Entry[]; me: string | null; now: number }) {
-  const h = byMarket(entries, m.id);
+  const h = byMarket(entries, m);
   const v = verdictOf(m, h);
   const ver = verified(h.proposal, m);
   const by = String(h.proposal?.msg.by ?? "");
@@ -162,7 +169,7 @@ export function MarketDetail({ m, entries, me, now }: { m: MarketView; entries: 
         <div className={`avatar ${by === "strategist" ? "s" : ""}`}>{by === "strategist" ? "S" : by === "manual" ? "O" : by ? by[0].toUpperCase() : "?"}</div>
         <div className="quote">
           <div className="who">
-            <b style={{ color: "var(--text)" }}>{by === "strategist" ? "Strategist" : by === "manual" ? "Operator" : by === "attack-demo" ? "Attacker" : by || "Proposal"}</b>
+            <b style={{ color: "var(--text)" }}>{by === "strategist" ? "Strategist" : by === "manual" ? "Operator" : by === "attack-demo" ? "Attacker" : by === "agent-kit" ? "Agent (Agent Kit plugin)" : by || "Proposal"}</b>
             {by === "attack-demo" && <span className="tag" style={{ color: "var(--red)", borderColor: "rgba(242,109,109,0.4)" }}>attack demo: injected reason</span>}
             {h.proposal?.msg.model ? <span className="tag llm">Claude {cap(String(h.proposal.msg.model))}</span> : by === "manual" ? <span className="tag">manual</span> : null}
             {ver === true && <span className="verified" title="keccak256 of the HCS text equals the actionHash stored on-chain">✓ text matches on-chain hash</span>}
@@ -182,7 +189,7 @@ export function MarketDetail({ m, entries, me, now }: { m: MarketView; entries: 
               <th>Forecaster</th>
               <th className="r">p</th>
               <th className="r">Stake</th>
-              <th className="r" title="Calibration weight from the ForecasterRegistry at forecast time">Weight</th>
+              <th className="r" title="Track-record weight from the ForecasterRegistry at forecast time">Weight</th>
               {settled && <th className="r">Result</th>}
             </tr>
           </thead>
@@ -200,6 +207,7 @@ export function MarketDetail({ m, entries, me, now }: { m: MarketView; entries: 
                         {nameOf(f.forecaster, me)}
                       </a>
                       <ModelTag addr={f.forecaster} model={msg?.msg.model} />
+                      {f.newcomer && <span className="tag" title="No track record yet: newcomers together count for a capped share of P">new</span>}
                     </div>
                     {msg?.msg.why ? <div className="why">{String(msg.msg.why)}</div> : null}
                   </td>
@@ -226,15 +234,16 @@ export function MarketDetail({ m, entries, me, now }: { m: MarketView; entries: 
 
       <div className="links">
         {h.proposal?.msg.tx ? <a href={links.tx(String(h.proposal.msg.tx))} target="_blank" rel="noreferrer">proposal tx</a> : null}
+        {h.proposal ? <a href={links.message(h.proposal.seq, h.proposal.topicId)} target="_blank" rel="noreferrer">proposal on HCS</a> : null}
         {h.decision?.msg.tx ? <a href={links.tx(String(h.decision.msg.tx))} target="_blank" rel="noreferrer">decision tx</a> : null}
         {h.exec?.msg.tx ? <a href={links.tx(String(h.exec.msg.tx))} target="_blank" rel="noreferrer">swap tx</a> : null}
         {h.resolve?.msg.tx ? <a href={links.tx(String(h.resolve.msg.tx))} target="_blank" rel="noreferrer">resolve tx</a> : null}
         {m.outcome.hcsSeqTo > 0 && (
-          <a href={links.topic()} target="_blank" rel="noreferrer">
+          <a href={links.topic(m.topicId)} target="_blank" rel="noreferrer">
             price samples HCS #{m.outcome.hcsSeqFrom}–{m.outcome.hcsSeqTo}
           </a>
         )}
-        <span className="faint">P computed on-chain · reasons from HCS</span>
+        <span className="faint">{m.version === 1 ? "v1 market (history) · " : ""}P computed on-chain · reasons from HCS</span>
       </div>
     </div>
   );

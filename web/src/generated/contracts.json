@@ -3,17 +3,18 @@
  "rpc": "https://testnet.hashio.io/api",
  "mirror": "https://testnet.mirrornode.hedera.com",
  "hashscan": "https://hashscan.io/testnet",
- "topicId": "0.0.11714070",
+ "topicId": "0.0.11745881",
  "vault": "0x13bdd96dE4534c1778102fBa0dA9ADac0b933DcA",
- "market": "0x1EdDdEdb317FAf77B8076107330670d4C9211b16",
- "registry": "0x17C0a020B2adda4D6F1368158B5b8064D743c6e0",
+ "market": "0x8398B8eF07C5E8821D3FFD32B07Ea4A90c79a27b",
+ "registry": "0x23fd8D6D882269A39BD9f95F431DBA7abB5be681",
  "oracle": "0x967ADf58e5c3b74f672a38797DdB50b93Fdc0C46",
- "owner": "0x7d08790561F25E431631C0B867b8D6f562E27e8b",
+ "owner": null,
  "house": {
   "0x4d42cBdF27AC63E5c7B2Fd5D38966bF8e631A0F7": "quant",
   "0x6497C20A301a6101418c73106faEb679727F4874": "analyst",
   "0x0211cEFc6F1cAD2c882Ff50AC4bf0cC79196dDbC": "contrarian",
-  "0x54BD6F10f0dC397CCAcC4174df14dE2930945ae5": "whale"
+  "0x54BD6F10f0dC397CCAcC4174df14dE2930945ae5": "whale",
+  "0x92bFd07842454B03b56B8bA42d4bBc4e9B7CA16F": "guest"
  },
  "abi": {
   "market": [
@@ -58,6 +59,11 @@
        },
        {
         "internalType": "uint16",
+        "name": "fullSizeBps",
+        "type": "uint16"
+       },
+       {
+        "internalType": "uint16",
         "name": "maxDrawdownBps",
         "type": "uint16"
        },
@@ -67,19 +73,24 @@
         "type": "uint16"
        },
        {
+        "internalType": "uint16",
+        "name": "newcomerShareBps",
+        "type": "uint16"
+       },
+       {
         "internalType": "uint8",
         "name": "minForecasters",
         "type": "uint8"
        },
        {
         "internalType": "uint8",
-        "name": "maxForecasters",
+        "name": "fastLanePerDay",
         "type": "uint8"
        },
        {
-        "internalType": "uint8",
-        "name": "fastLanePerDay",
-        "type": "uint8"
+        "internalType": "bool",
+        "name": "derisk",
+        "type": "bool"
        },
        {
         "internalType": "uint32",
@@ -99,6 +110,11 @@
        {
         "internalType": "uint32",
         "name": "maxPriceAge",
+        "type": "uint32"
+       },
+       {
+        "internalType": "uint32",
+        "name": "resolveGrace",
         "type": "uint32"
        },
        {
@@ -127,13 +143,18 @@
         "type": "uint256"
        }
       ],
-      "internalType": "struct VerdictMarket.Policy",
+      "internalType": "struct VerdictMarketV2.Policy",
       "name": "policy_",
       "type": "tuple"
      }
     ],
     "stateMutability": "nonpayable",
     "type": "constructor"
+   },
+   {
+    "inputs": [],
+    "name": "AlreadyExecuted",
+    "type": "error"
    },
    {
     "inputs": [],
@@ -156,9 +177,14 @@
     "type": "error"
    },
    {
+    "inputs": [],
+    "name": "BadSeqRange",
+    "type": "error"
+   },
+   {
     "inputs": [
      {
-      "internalType": "enum VerdictMarket.State",
+      "internalType": "enum VerdictMarketV2.State",
       "name": "state",
       "type": "uint8"
      }
@@ -179,7 +205,7 @@
    },
    {
     "inputs": [],
-    "name": "MarketFull",
+    "name": "NotApproved",
     "type": "error"
    },
    {
@@ -287,31 +313,6 @@
       "type": "uint256"
      },
      {
-      "indexed": false,
-      "internalType": "uint16",
-      "name": "probBps",
-      "type": "uint16"
-     },
-     {
-      "indexed": false,
-      "internalType": "uint256",
-      "name": "amountIn",
-      "type": "uint256"
-     }
-    ],
-    "name": "Approved",
-    "type": "event"
-   },
-   {
-    "anonymous": false,
-    "inputs": [
-     {
-      "indexed": true,
-      "internalType": "uint256",
-      "name": "id",
-      "type": "uint256"
-     },
-     {
       "indexed": true,
       "internalType": "address",
       "name": "to",
@@ -338,6 +339,43 @@
      },
      {
       "indexed": false,
+      "internalType": "uint16",
+      "name": "probBps",
+      "type": "uint16"
+     },
+     {
+      "indexed": false,
+      "internalType": "bool",
+      "name": "approved",
+      "type": "bool"
+     },
+     {
+      "indexed": false,
+      "internalType": "uint256",
+      "name": "amountIn",
+      "type": "uint256"
+     },
+     {
+      "indexed": false,
+      "internalType": "uint256",
+      "name": "startPrice",
+      "type": "uint256"
+     }
+    ],
+    "name": "Closed",
+    "type": "event"
+   },
+   {
+    "anonymous": false,
+    "inputs": [
+     {
+      "indexed": true,
+      "internalType": "uint256",
+      "name": "id",
+      "type": "uint256"
+     },
+     {
+      "indexed": false,
       "internalType": "uint256",
       "name": "amountIn",
       "type": "uint256"
@@ -346,12 +384,6 @@
       "indexed": false,
       "internalType": "uint256",
       "name": "amountOut",
-      "type": "uint256"
-     },
-     {
-      "indexed": false,
-      "internalType": "uint256",
-      "name": "startPrice",
       "type": "uint256"
      }
     ],
@@ -427,6 +459,12 @@
       "internalType": "uint16",
       "name": "weightBps",
       "type": "uint16"
+     },
+     {
+      "indexed": false,
+      "internalType": "bool",
+      "name": "newcomer",
+      "type": "bool"
      }
     ],
     "name": "Forecasted",
@@ -463,6 +501,11 @@
        },
        {
         "internalType": "uint16",
+        "name": "fullSizeBps",
+        "type": "uint16"
+       },
+       {
+        "internalType": "uint16",
         "name": "maxDrawdownBps",
         "type": "uint16"
        },
@@ -472,19 +515,24 @@
         "type": "uint16"
        },
        {
+        "internalType": "uint16",
+        "name": "newcomerShareBps",
+        "type": "uint16"
+       },
+       {
         "internalType": "uint8",
         "name": "minForecasters",
         "type": "uint8"
        },
        {
         "internalType": "uint8",
-        "name": "maxForecasters",
+        "name": "fastLanePerDay",
         "type": "uint8"
        },
        {
-        "internalType": "uint8",
-        "name": "fastLanePerDay",
-        "type": "uint8"
+        "internalType": "bool",
+        "name": "derisk",
+        "type": "bool"
        },
        {
         "internalType": "uint32",
@@ -504,6 +552,11 @@
        {
         "internalType": "uint32",
         "name": "maxPriceAge",
+        "type": "uint32"
+       },
+       {
+        "internalType": "uint32",
+        "name": "resolveGrace",
         "type": "uint32"
        },
        {
@@ -533,7 +586,7 @@
        }
       ],
       "indexed": false,
-      "internalType": "struct VerdictMarket.Policy",
+      "internalType": "struct VerdictMarketV2.Policy",
       "name": "policy",
       "type": "tuple"
      }
@@ -608,13 +661,7 @@
      {
       "indexed": false,
       "internalType": "bool",
-      "name": "quorum",
-      "type": "bool"
-     },
-     {
-      "indexed": false,
-      "internalType": "bool",
-      "name": "expired",
+      "name": "abandoned",
       "type": "bool"
      }
     ],
@@ -640,6 +687,12 @@
       "indexed": false,
       "internalType": "uint16",
       "name": "drawdownBps",
+      "type": "uint16"
+     },
+     {
+      "indexed": false,
+      "internalType": "uint16",
+      "name": "holdDrawdownBps",
       "type": "uint16"
      },
      {
@@ -710,6 +763,19 @@
       "type": "uint256"
      }
     ],
+    "name": "abandon",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+   },
+   {
+    "inputs": [
+     {
+      "internalType": "uint256",
+      "name": "id",
+      "type": "uint256"
+     }
+    ],
     "name": "claim",
     "outputs": [],
     "stateMutability": "nonpayable",
@@ -741,6 +807,11 @@
        },
        {
         "internalType": "uint16",
+        "name": "fullSizeBps",
+        "type": "uint16"
+       },
+       {
+        "internalType": "uint16",
         "name": "maxDrawdownBps",
         "type": "uint16"
        },
@@ -750,19 +821,24 @@
         "type": "uint16"
        },
        {
+        "internalType": "uint16",
+        "name": "newcomerShareBps",
+        "type": "uint16"
+       },
+       {
         "internalType": "uint8",
         "name": "minForecasters",
         "type": "uint8"
        },
        {
         "internalType": "uint8",
-        "name": "maxForecasters",
+        "name": "fastLanePerDay",
         "type": "uint8"
        },
        {
-        "internalType": "uint8",
-        "name": "fastLanePerDay",
-        "type": "uint8"
+        "internalType": "bool",
+        "name": "derisk",
+        "type": "bool"
        },
        {
         "internalType": "uint32",
@@ -782,6 +858,11 @@
        {
         "internalType": "uint32",
         "name": "maxPriceAge",
+        "type": "uint32"
+       },
+       {
+        "internalType": "uint32",
+        "name": "resolveGrace",
         "type": "uint32"
        },
        {
@@ -810,7 +891,7 @@
         "type": "uint256"
        }
       ],
-      "internalType": "struct VerdictMarket.Policy",
+      "internalType": "struct VerdictMarketV2.Policy",
       "name": "",
       "type": "tuple"
      }
@@ -866,19 +947,6 @@
      }
     ],
     "name": "execute",
-    "outputs": [],
-    "stateMutability": "nonpayable",
-    "type": "function"
-   },
-   {
-    "inputs": [
-     {
-      "internalType": "uint256",
-      "name": "id",
-      "type": "uint256"
-     }
-    ],
-    "name": "expire",
     "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"
@@ -969,6 +1037,25 @@
       "type": "uint256"
      }
     ],
+    "name": "forecastCount",
+    "outputs": [
+     {
+      "internalType": "uint256",
+      "name": "",
+      "type": "uint256"
+     }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+   },
+   {
+    "inputs": [
+     {
+      "internalType": "uint256",
+      "name": "id",
+      "type": "uint256"
+     }
+    ],
     "name": "getForecasts",
     "outputs": [
      {
@@ -990,16 +1077,31 @@
        },
        {
         "internalType": "bool",
+        "name": "newcomer",
+        "type": "bool"
+       },
+       {
+        "internalType": "bool",
         "name": "claimed",
+        "type": "bool"
+       },
+       {
+        "internalType": "bool",
+        "name": "recorded",
         "type": "bool"
        },
        {
         "internalType": "uint256",
         "name": "stake",
         "type": "uint256"
+       },
+       {
+        "internalType": "uint256",
+        "name": "counted",
+        "type": "uint256"
        }
       ],
-      "internalType": "struct VerdictMarket.Forecast[]",
+      "internalType": "struct VerdictMarketV2.Forecast[]",
       "name": "",
       "type": "tuple[]"
      }
@@ -1030,9 +1132,19 @@
         "type": "bool"
        },
        {
-        "internalType": "enum VerdictMarket.State",
+        "internalType": "enum VerdictMarketV2.State",
         "name": "state",
         "type": "uint8"
+       },
+       {
+        "internalType": "bool",
+        "name": "approved",
+        "type": "bool"
+       },
+       {
+        "internalType": "bool",
+        "name": "executed",
+        "type": "bool"
        },
        {
         "internalType": "uint16",
@@ -1071,16 +1183,6 @@
        },
        {
         "internalType": "uint256",
-        "name": "weightedP",
-        "type": "uint256"
-       },
-       {
-        "internalType": "uint256",
-        "name": "weightSum",
-        "type": "uint256"
-       },
-       {
-        "internalType": "uint256",
         "name": "amountIn",
         "type": "uint256"
        },
@@ -1090,7 +1192,7 @@
         "type": "uint256"
        }
       ],
-      "internalType": "struct VerdictMarket.Market",
+      "internalType": "struct VerdictMarketV2.Market",
       "name": "",
       "type": "tuple"
      }
@@ -1112,17 +1214,27 @@
       "components": [
        {
         "internalType": "uint256",
-        "name": "hbarAfter",
-        "type": "uint256"
-       },
-       {
-        "internalType": "uint256",
-        "name": "stableAfter",
-        "type": "uint256"
-       },
-       {
-        "internalType": "uint256",
         "name": "startPrice",
+        "type": "uint256"
+       },
+       {
+        "internalType": "uint256",
+        "name": "hbarBefore",
+        "type": "uint256"
+       },
+       {
+        "internalType": "uint256",
+        "name": "stableBefore",
+        "type": "uint256"
+       },
+       {
+        "internalType": "uint256",
+        "name": "hbarIfFull",
+        "type": "uint256"
+       },
+       {
+        "internalType": "uint256",
+        "name": "stableIfFull",
         "type": "uint256"
        },
        {
@@ -1133,6 +1245,11 @@
        {
         "internalType": "uint16",
         "name": "drawdownBps",
+        "type": "uint16"
+       },
+       {
+        "internalType": "uint16",
+        "name": "holdDrawdownBps",
         "type": "uint16"
        },
        {
@@ -1162,11 +1279,11 @@
        },
        {
         "internalType": "uint256",
-        "name": "scorePool",
+        "name": "countedScoreSum",
         "type": "uint256"
        }
       ],
-      "internalType": "struct VerdictMarket.Outcome",
+      "internalType": "struct VerdictMarketV2.Outcome",
       "name": "",
       "type": "tuple"
      }
@@ -1193,6 +1310,11 @@
        },
        {
         "internalType": "uint16",
+        "name": "fullSizeBps",
+        "type": "uint16"
+       },
+       {
+        "internalType": "uint16",
         "name": "maxDrawdownBps",
         "type": "uint16"
        },
@@ -1202,19 +1324,24 @@
         "type": "uint16"
        },
        {
+        "internalType": "uint16",
+        "name": "newcomerShareBps",
+        "type": "uint16"
+       },
+       {
         "internalType": "uint8",
         "name": "minForecasters",
         "type": "uint8"
        },
        {
         "internalType": "uint8",
-        "name": "maxForecasters",
+        "name": "fastLanePerDay",
         "type": "uint8"
        },
        {
-        "internalType": "uint8",
-        "name": "fastLanePerDay",
-        "type": "uint8"
+        "internalType": "bool",
+        "name": "derisk",
+        "type": "bool"
        },
        {
         "internalType": "uint32",
@@ -1234,6 +1361,11 @@
        {
         "internalType": "uint32",
         "name": "maxPriceAge",
+        "type": "uint32"
+       },
+       {
+        "internalType": "uint32",
+        "name": "resolveGrace",
         "type": "uint32"
        },
        {
@@ -1262,7 +1394,7 @@
         "type": "uint256"
        }
       ],
-      "internalType": "struct VerdictMarket.Policy",
+      "internalType": "struct VerdictMarketV2.Policy",
       "name": "",
       "type": "tuple"
      }
@@ -1377,7 +1509,7 @@
     "outputs": [
      {
       "internalType": "uint256",
-      "name": "",
+      "name": "p",
       "type": "uint256"
      }
     ],
@@ -1427,11 +1559,34 @@
     "type": "function"
    },
    {
+    "inputs": [
+     {
+      "internalType": "uint256",
+      "name": "id",
+      "type": "uint256"
+     },
+     {
+      "internalType": "uint256",
+      "name": "from",
+      "type": "uint256"
+     },
+     {
+      "internalType": "uint256",
+      "name": "to",
+      "type": "uint256"
+     }
+    ],
+    "name": "recordForecasts",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+   },
+   {
     "inputs": [],
     "name": "registry",
     "outputs": [
      {
-      "internalType": "contract ForecasterRegistry",
+      "internalType": "contract ForecasterRegistryV2",
       "name": "",
       "type": "address"
      }
@@ -1533,6 +1688,11 @@
        },
        {
         "internalType": "uint16",
+        "name": "fullSizeBps",
+        "type": "uint16"
+       },
+       {
+        "internalType": "uint16",
         "name": "maxDrawdownBps",
         "type": "uint16"
        },
@@ -1542,19 +1702,24 @@
         "type": "uint16"
        },
        {
+        "internalType": "uint16",
+        "name": "newcomerShareBps",
+        "type": "uint16"
+       },
+       {
         "internalType": "uint8",
         "name": "minForecasters",
         "type": "uint8"
        },
        {
         "internalType": "uint8",
-        "name": "maxForecasters",
+        "name": "fastLanePerDay",
         "type": "uint8"
        },
        {
-        "internalType": "uint8",
-        "name": "fastLanePerDay",
-        "type": "uint8"
+        "internalType": "bool",
+        "name": "derisk",
+        "type": "bool"
        },
        {
         "internalType": "uint32",
@@ -1574,6 +1739,11 @@
        {
         "internalType": "uint32",
         "name": "maxPriceAge",
+        "type": "uint32"
+       },
+       {
+        "internalType": "uint32",
+        "name": "resolveGrace",
         "type": "uint32"
        },
        {
@@ -1602,7 +1772,7 @@
         "type": "uint256"
        }
       ],
-      "internalType": "struct VerdictMarket.Policy",
+      "internalType": "struct VerdictMarketV2.Policy",
       "name": "policy_",
       "type": "tuple"
      }
@@ -1641,6 +1811,11 @@
       "internalType": "uint256",
       "name": "thresholdBps",
       "type": "uint256"
+     },
+     {
+      "internalType": "uint256",
+      "name": "fullSizeBps",
+      "type": "uint256"
      }
     ],
     "name": "sizeFor",
@@ -1652,6 +1827,25 @@
      }
     ],
     "stateMutability": "pure",
+    "type": "function"
+   },
+   {
+    "inputs": [
+     {
+      "internalType": "uint256",
+      "name": "id",
+      "type": "uint256"
+     }
+    ],
+    "name": "subsidyPaid",
+    "outputs": [
+     {
+      "internalType": "uint256",
+      "name": "",
+      "type": "uint256"
+     }
+    ],
+    "stateMutability": "view",
     "type": "function"
    },
    {
@@ -1674,11 +1868,6 @@
      {
       "components": [
        {
-        "internalType": "uint32",
-        "name": "n0",
-        "type": "uint32"
-       },
-       {
         "internalType": "uint16",
         "name": "s0Bps",
         "type": "uint16"
@@ -1687,9 +1876,24 @@
         "internalType": "uint16",
         "name": "cMinBps",
         "type": "uint16"
+       },
+       {
+        "internalType": "uint16",
+        "name": "kappa",
+        "type": "uint16"
+       },
+       {
+        "internalType": "uint256",
+        "name": "priorStake",
+        "type": "uint256"
+       },
+       {
+        "internalType": "uint256",
+        "name": "veteranStake",
+        "type": "uint256"
        }
       ],
-      "internalType": "struct ForecasterRegistry.Prior",
+      "internalType": "struct ForecasterRegistryV2.Prior",
       "name": "prior_",
       "type": "tuple"
      }
@@ -1737,11 +1941,6 @@
      {
       "components": [
        {
-        "internalType": "uint32",
-        "name": "n0",
-        "type": "uint32"
-       },
-       {
         "internalType": "uint16",
         "name": "s0Bps",
         "type": "uint16"
@@ -1750,10 +1949,25 @@
         "internalType": "uint16",
         "name": "cMinBps",
         "type": "uint16"
+       },
+       {
+        "internalType": "uint16",
+        "name": "kappa",
+        "type": "uint16"
+       },
+       {
+        "internalType": "uint256",
+        "name": "priorStake",
+        "type": "uint256"
+       },
+       {
+        "internalType": "uint256",
+        "name": "veteranStake",
+        "type": "uint256"
        }
       ],
       "indexed": false,
-      "internalType": "struct ForecasterRegistry.Prior",
+      "internalType": "struct ForecasterRegistryV2.Prior",
       "name": "prior",
       "type": "tuple"
      }
@@ -1778,15 +1992,21 @@
      },
      {
       "indexed": false,
+      "internalType": "uint16",
+      "name": "consensusBps",
+      "type": "uint16"
+     },
+     {
+      "indexed": false,
       "internalType": "bool",
       "name": "outcome",
       "type": "bool"
      },
      {
       "indexed": false,
-      "internalType": "uint256",
-      "name": "brierBps",
-      "type": "uint256"
+      "internalType": "int256",
+      "name": "relBps",
+      "type": "int256"
      },
      {
       "indexed": false,
@@ -1799,6 +2019,49 @@
     "type": "event"
    },
    {
+    "anonymous": false,
+    "inputs": [
+     {
+      "indexed": true,
+      "internalType": "address",
+      "name": "forecaster",
+      "type": "address"
+     },
+     {
+      "indexed": false,
+      "internalType": "bool",
+      "name": "trusted",
+      "type": "bool"
+     }
+    ],
+    "name": "TrustedSet",
+    "type": "event"
+   },
+   {
+    "inputs": [
+     {
+      "internalType": "uint256",
+      "name": "pBps",
+      "type": "uint256"
+     },
+     {
+      "internalType": "bool",
+      "name": "outcome",
+      "type": "bool"
+     }
+    ],
+    "name": "brier",
+    "outputs": [
+     {
+      "internalType": "uint256",
+      "name": "",
+      "type": "uint256"
+     }
+    ],
+    "stateMutability": "pure",
+    "type": "function"
+   },
+   {
     "inputs": [
      {
       "internalType": "address",
@@ -1807,6 +2070,25 @@
      }
     ],
     "name": "isMarket",
+    "outputs": [
+     {
+      "internalType": "bool",
+      "name": "",
+      "type": "bool"
+     }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+   },
+   {
+    "inputs": [
+     {
+      "internalType": "address",
+      "name": "forecaster",
+      "type": "address"
+     }
+    ],
+    "name": "isNewcomer",
     "outputs": [
      {
       "internalType": "bool",
@@ -1854,11 +2136,6 @@
     "name": "prior",
     "outputs": [
      {
-      "internalType": "uint32",
-      "name": "n0",
-      "type": "uint32"
-     },
-     {
       "internalType": "uint16",
       "name": "s0Bps",
       "type": "uint16"
@@ -1867,6 +2144,21 @@
       "internalType": "uint16",
       "name": "cMinBps",
       "type": "uint16"
+     },
+     {
+      "internalType": "uint16",
+      "name": "kappa",
+      "type": "uint16"
+     },
+     {
+      "internalType": "uint256",
+      "name": "priorStake",
+      "type": "uint256"
+     },
+     {
+      "internalType": "uint256",
+      "name": "veteranStake",
+      "type": "uint256"
      }
     ],
     "stateMutability": "view",
@@ -1885,9 +2177,19 @@
       "type": "uint16"
      },
      {
+      "internalType": "uint16",
+      "name": "consensusBps",
+      "type": "uint16"
+     },
+     {
       "internalType": "bool",
       "name": "outcome",
       "type": "bool"
+     },
+     {
+      "internalType": "uint256",
+      "name": "stake",
+      "type": "uint256"
      }
     ],
     "name": "record",
@@ -1911,8 +2213,13 @@
       "type": "uint32"
      },
      {
+      "internalType": "uint256",
+      "name": "stakeSum",
+      "type": "uint256"
+     },
+     {
       "internalType": "int256",
-      "name": "skillSum",
+      "name": "relSum",
       "type": "int256"
      },
      {
@@ -1947,11 +2254,6 @@
      {
       "components": [
        {
-        "internalType": "uint32",
-        "name": "n0",
-        "type": "uint32"
-       },
-       {
         "internalType": "uint16",
         "name": "s0Bps",
         "type": "uint16"
@@ -1960,9 +2262,24 @@
         "internalType": "uint16",
         "name": "cMinBps",
         "type": "uint16"
+       },
+       {
+        "internalType": "uint16",
+        "name": "kappa",
+        "type": "uint16"
+       },
+       {
+        "internalType": "uint256",
+        "name": "priorStake",
+        "type": "uint256"
+       },
+       {
+        "internalType": "uint256",
+        "name": "veteranStake",
+        "type": "uint256"
        }
       ],
-      "internalType": "struct ForecasterRegistry.Prior",
+      "internalType": "struct ForecasterRegistryV2.Prior",
       "name": "prior_",
       "type": "tuple"
      }
@@ -1970,6 +2287,43 @@
     "name": "setPrior",
     "outputs": [],
     "stateMutability": "nonpayable",
+    "type": "function"
+   },
+   {
+    "inputs": [
+     {
+      "internalType": "address",
+      "name": "forecaster",
+      "type": "address"
+     },
+     {
+      "internalType": "bool",
+      "name": "trusted_",
+      "type": "bool"
+     }
+    ],
+    "name": "setTrusted",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+   },
+   {
+    "inputs": [
+     {
+      "internalType": "address",
+      "name": "",
+      "type": "address"
+     }
+    ],
+    "name": "trusted",
+    "outputs": [
+     {
+      "internalType": "bool",
+      "name": "",
+      "type": "bool"
+     }
+    ],
+    "stateMutability": "view",
     "type": "function"
    },
    {
@@ -2898,5 +3252,1992 @@
     "type": "receive"
    }
   ]
+ },
+ "crossChain": {
+  "unichain": null,
+  "tachi": null
+ },
+ "legacy": {
+  "market": "0x1EdDdEdb317FAf77B8076107330670d4C9211b16",
+  "registry": "0x17C0a020B2adda4D6F1368158B5b8064D743c6e0",
+  "topicId": "0.0.11714070",
+  "abi": {
+   "market": [
+    {
+     "inputs": [
+      {
+       "internalType": "address",
+       "name": "vault_",
+       "type": "address"
+      },
+      {
+       "internalType": "address",
+       "name": "oracle_",
+       "type": "address"
+      },
+      {
+       "internalType": "address",
+       "name": "registry_",
+       "type": "address"
+      },
+      {
+       "internalType": "uint256",
+       "name": "nativeUnit_",
+       "type": "uint256"
+      },
+      {
+       "internalType": "address",
+       "name": "operator_",
+       "type": "address"
+      },
+      {
+       "internalType": "address",
+       "name": "resolver_",
+       "type": "address"
+      },
+      {
+       "components": [
+        {
+         "internalType": "uint16",
+         "name": "thresholdBps",
+         "type": "uint16"
+        },
+        {
+         "internalType": "uint16",
+         "name": "maxDrawdownBps",
+         "type": "uint16"
+        },
+        {
+         "internalType": "uint16",
+         "name": "kBps",
+         "type": "uint16"
+        },
+        {
+         "internalType": "uint8",
+         "name": "minForecasters",
+         "type": "uint8"
+        },
+        {
+         "internalType": "uint8",
+         "name": "maxForecasters",
+         "type": "uint8"
+        },
+        {
+         "internalType": "uint8",
+         "name": "fastLanePerDay",
+         "type": "uint8"
+        },
+        {
+         "internalType": "uint32",
+         "name": "forecastWindow",
+         "type": "uint32"
+        },
+        {
+         "internalType": "uint32",
+         "name": "horizon",
+         "type": "uint32"
+        },
+        {
+         "internalType": "uint32",
+         "name": "execWindow",
+         "type": "uint32"
+        },
+        {
+         "internalType": "uint32",
+         "name": "maxPriceAge",
+         "type": "uint32"
+        },
+        {
+         "internalType": "uint256",
+         "name": "minStake",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "minTotalStake",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "influenceCap",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "fastLaneHbar",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "fastLaneStable",
+         "type": "uint256"
+        }
+       ],
+       "internalType": "struct VerdictMarket.Policy",
+       "name": "policy_",
+       "type": "tuple"
+      }
+     ],
+     "stateMutability": "nonpayable",
+     "type": "constructor"
+    },
+    {
+     "inputs": [],
+     "name": "AlreadyForecast",
+     "type": "error"
+    },
+    {
+     "inputs": [],
+     "name": "BadMinPrice",
+     "type": "error"
+    },
+    {
+     "inputs": [],
+     "name": "BadPolicy",
+     "type": "error"
+    },
+    {
+     "inputs": [],
+     "name": "BadProbability",
+     "type": "error"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "enum VerdictMarket.State",
+       "name": "state",
+       "type": "uint8"
+      }
+     ],
+     "name": "BadState",
+     "type": "error"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "uint8",
+       "name": "perDay",
+       "type": "uint8"
+      }
+     ],
+     "name": "FastLaneExhausted",
+     "type": "error"
+    },
+    {
+     "inputs": [],
+     "name": "MarketFull",
+     "type": "error"
+    },
+    {
+     "inputs": [],
+     "name": "NotOperator",
+     "type": "error"
+    },
+    {
+     "inputs": [],
+     "name": "NotOwner",
+     "type": "error"
+    },
+    {
+     "inputs": [],
+     "name": "NotResolver",
+     "type": "error"
+    },
+    {
+     "inputs": [],
+     "name": "NothingToClaim",
+     "type": "error"
+    },
+    {
+     "inputs": [],
+     "name": "ProposerCannotForecast",
+     "type": "error"
+    },
+    {
+     "inputs": [],
+     "name": "ReentrancyGuardReentrantCall",
+     "type": "error"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "uint256",
+       "name": "min",
+       "type": "uint256"
+      }
+     ],
+     "name": "StakeTooSmall",
+     "type": "error"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "uint64",
+       "name": "updatedAt",
+       "type": "uint64"
+      }
+     ],
+     "name": "StalePrice",
+     "type": "error"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "uint256",
+       "name": "at",
+       "type": "uint256"
+      }
+     ],
+     "name": "TooEarly",
+     "type": "error"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "uint256",
+       "name": "max",
+       "type": "uint256"
+      }
+     ],
+     "name": "TooLargeForFastLane",
+     "type": "error"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "uint256",
+       "name": "at",
+       "type": "uint256"
+      }
+     ],
+     "name": "TooLate",
+     "type": "error"
+    },
+    {
+     "inputs": [],
+     "name": "TransferFailed",
+     "type": "error"
+    },
+    {
+     "inputs": [],
+     "name": "ZeroAmount",
+     "type": "error"
+    },
+    {
+     "anonymous": false,
+     "inputs": [
+      {
+       "indexed": true,
+       "internalType": "uint256",
+       "name": "id",
+       "type": "uint256"
+      },
+      {
+       "indexed": false,
+       "internalType": "uint16",
+       "name": "probBps",
+       "type": "uint16"
+      },
+      {
+       "indexed": false,
+       "internalType": "uint256",
+       "name": "amountIn",
+       "type": "uint256"
+      }
+     ],
+     "name": "Approved",
+     "type": "event"
+    },
+    {
+     "anonymous": false,
+     "inputs": [
+      {
+       "indexed": true,
+       "internalType": "uint256",
+       "name": "id",
+       "type": "uint256"
+      },
+      {
+       "indexed": true,
+       "internalType": "address",
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "indexed": false,
+       "internalType": "uint256",
+       "name": "amount",
+       "type": "uint256"
+      }
+     ],
+     "name": "Claimed",
+     "type": "event"
+    },
+    {
+     "anonymous": false,
+     "inputs": [
+      {
+       "indexed": true,
+       "internalType": "uint256",
+       "name": "id",
+       "type": "uint256"
+      },
+      {
+       "indexed": false,
+       "internalType": "uint256",
+       "name": "amountIn",
+       "type": "uint256"
+      },
+      {
+       "indexed": false,
+       "internalType": "uint256",
+       "name": "amountOut",
+       "type": "uint256"
+      },
+      {
+       "indexed": false,
+       "internalType": "uint256",
+       "name": "startPrice",
+       "type": "uint256"
+      }
+     ],
+     "name": "Executed",
+     "type": "event"
+    },
+    {
+     "anonymous": false,
+     "inputs": [
+      {
+       "indexed": true,
+       "internalType": "address",
+       "name": "by",
+       "type": "address"
+      },
+      {
+       "indexed": false,
+       "internalType": "bool",
+       "name": "hbarToStable",
+       "type": "bool"
+      },
+      {
+       "indexed": false,
+       "internalType": "uint256",
+       "name": "amountIn",
+       "type": "uint256"
+      },
+      {
+       "indexed": false,
+       "internalType": "uint256",
+       "name": "amountOut",
+       "type": "uint256"
+      },
+      {
+       "indexed": false,
+       "internalType": "bytes32",
+       "name": "actionHash",
+       "type": "bytes32"
+      }
+     ],
+     "name": "FastLane",
+     "type": "event"
+    },
+    {
+     "anonymous": false,
+     "inputs": [
+      {
+       "indexed": true,
+       "internalType": "uint256",
+       "name": "id",
+       "type": "uint256"
+      },
+      {
+       "indexed": true,
+       "internalType": "address",
+       "name": "forecaster",
+       "type": "address"
+      },
+      {
+       "indexed": false,
+       "internalType": "uint16",
+       "name": "pBps",
+       "type": "uint16"
+      },
+      {
+       "indexed": false,
+       "internalType": "uint256",
+       "name": "stake",
+       "type": "uint256"
+      },
+      {
+       "indexed": false,
+       "internalType": "uint16",
+       "name": "weightBps",
+       "type": "uint16"
+      }
+     ],
+     "name": "Forecasted",
+     "type": "event"
+    },
+    {
+     "anonymous": false,
+     "inputs": [
+      {
+       "indexed": true,
+       "internalType": "address",
+       "name": "operator",
+       "type": "address"
+      },
+      {
+       "indexed": false,
+       "internalType": "bool",
+       "name": "allowed",
+       "type": "bool"
+      }
+     ],
+     "name": "OperatorSet",
+     "type": "event"
+    },
+    {
+     "anonymous": false,
+     "inputs": [
+      {
+       "components": [
+        {
+         "internalType": "uint16",
+         "name": "thresholdBps",
+         "type": "uint16"
+        },
+        {
+         "internalType": "uint16",
+         "name": "maxDrawdownBps",
+         "type": "uint16"
+        },
+        {
+         "internalType": "uint16",
+         "name": "kBps",
+         "type": "uint16"
+        },
+        {
+         "internalType": "uint8",
+         "name": "minForecasters",
+         "type": "uint8"
+        },
+        {
+         "internalType": "uint8",
+         "name": "maxForecasters",
+         "type": "uint8"
+        },
+        {
+         "internalType": "uint8",
+         "name": "fastLanePerDay",
+         "type": "uint8"
+        },
+        {
+         "internalType": "uint32",
+         "name": "forecastWindow",
+         "type": "uint32"
+        },
+        {
+         "internalType": "uint32",
+         "name": "horizon",
+         "type": "uint32"
+        },
+        {
+         "internalType": "uint32",
+         "name": "execWindow",
+         "type": "uint32"
+        },
+        {
+         "internalType": "uint32",
+         "name": "maxPriceAge",
+         "type": "uint32"
+        },
+        {
+         "internalType": "uint256",
+         "name": "minStake",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "minTotalStake",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "influenceCap",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "fastLaneHbar",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "fastLaneStable",
+         "type": "uint256"
+        }
+       ],
+       "indexed": false,
+       "internalType": "struct VerdictMarket.Policy",
+       "name": "policy",
+       "type": "tuple"
+      }
+     ],
+     "name": "PolicySet",
+     "type": "event"
+    },
+    {
+     "anonymous": false,
+     "inputs": [
+      {
+       "indexed": true,
+       "internalType": "uint256",
+       "name": "id",
+       "type": "uint256"
+      },
+      {
+       "indexed": true,
+       "internalType": "address",
+       "name": "proposer",
+       "type": "address"
+      },
+      {
+       "indexed": false,
+       "internalType": "bool",
+       "name": "hbarToStable",
+       "type": "bool"
+      },
+      {
+       "indexed": false,
+       "internalType": "uint256",
+       "name": "maxAmountIn",
+       "type": "uint256"
+      },
+      {
+       "indexed": false,
+       "internalType": "bytes32",
+       "name": "actionHash",
+       "type": "bytes32"
+      },
+      {
+       "indexed": false,
+       "internalType": "uint256",
+       "name": "subsidy",
+       "type": "uint256"
+      },
+      {
+       "indexed": false,
+       "internalType": "uint64",
+       "name": "closesAt",
+       "type": "uint64"
+      }
+     ],
+     "name": "Proposed",
+     "type": "event"
+    },
+    {
+     "anonymous": false,
+     "inputs": [
+      {
+       "indexed": true,
+       "internalType": "uint256",
+       "name": "id",
+       "type": "uint256"
+      },
+      {
+       "indexed": false,
+       "internalType": "uint16",
+       "name": "probBps",
+       "type": "uint16"
+      },
+      {
+       "indexed": false,
+       "internalType": "bool",
+       "name": "quorum",
+       "type": "bool"
+      },
+      {
+       "indexed": false,
+       "internalType": "bool",
+       "name": "expired",
+       "type": "bool"
+      }
+     ],
+     "name": "Refunded",
+     "type": "event"
+    },
+    {
+     "anonymous": false,
+     "inputs": [
+      {
+       "indexed": true,
+       "internalType": "uint256",
+       "name": "id",
+       "type": "uint256"
+      },
+      {
+       "indexed": false,
+       "internalType": "bool",
+       "name": "withinBudget",
+       "type": "bool"
+      },
+      {
+       "indexed": false,
+       "internalType": "uint16",
+       "name": "drawdownBps",
+       "type": "uint16"
+      },
+      {
+       "indexed": false,
+       "internalType": "uint256",
+       "name": "minPrice",
+       "type": "uint256"
+      },
+      {
+       "indexed": false,
+       "internalType": "uint64",
+       "name": "hcsSeqFrom",
+       "type": "uint64"
+      },
+      {
+       "indexed": false,
+       "internalType": "uint64",
+       "name": "hcsSeqTo",
+       "type": "uint64"
+      }
+     ],
+     "name": "Resolved",
+     "type": "event"
+    },
+    {
+     "anonymous": false,
+     "inputs": [
+      {
+       "indexed": true,
+       "internalType": "address",
+       "name": "resolver",
+       "type": "address"
+      }
+     ],
+     "name": "ResolverSet",
+     "type": "event"
+    },
+    {
+     "anonymous": false,
+     "inputs": [
+      {
+       "indexed": true,
+       "internalType": "uint256",
+       "name": "id",
+       "type": "uint256"
+      },
+      {
+       "indexed": true,
+       "internalType": "address",
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "indexed": false,
+       "internalType": "uint256",
+       "name": "amount",
+       "type": "uint256"
+      }
+     ],
+     "name": "SubsidyReturned",
+     "type": "event"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "uint256",
+       "name": "id",
+       "type": "uint256"
+      }
+     ],
+     "name": "claim",
+     "outputs": [],
+     "stateMutability": "nonpayable",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "uint256",
+       "name": "id",
+       "type": "uint256"
+      }
+     ],
+     "name": "close",
+     "outputs": [],
+     "stateMutability": "nonpayable",
+     "type": "function"
+    },
+    {
+     "inputs": [],
+     "name": "currentPolicy",
+     "outputs": [
+      {
+       "components": [
+        {
+         "internalType": "uint16",
+         "name": "thresholdBps",
+         "type": "uint16"
+        },
+        {
+         "internalType": "uint16",
+         "name": "maxDrawdownBps",
+         "type": "uint16"
+        },
+        {
+         "internalType": "uint16",
+         "name": "kBps",
+         "type": "uint16"
+        },
+        {
+         "internalType": "uint8",
+         "name": "minForecasters",
+         "type": "uint8"
+        },
+        {
+         "internalType": "uint8",
+         "name": "maxForecasters",
+         "type": "uint8"
+        },
+        {
+         "internalType": "uint8",
+         "name": "fastLanePerDay",
+         "type": "uint8"
+        },
+        {
+         "internalType": "uint32",
+         "name": "forecastWindow",
+         "type": "uint32"
+        },
+        {
+         "internalType": "uint32",
+         "name": "horizon",
+         "type": "uint32"
+        },
+        {
+         "internalType": "uint32",
+         "name": "execWindow",
+         "type": "uint32"
+        },
+        {
+         "internalType": "uint32",
+         "name": "maxPriceAge",
+         "type": "uint32"
+        },
+        {
+         "internalType": "uint256",
+         "name": "minStake",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "minTotalStake",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "influenceCap",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "fastLaneHbar",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "fastLaneStable",
+         "type": "uint256"
+        }
+       ],
+       "internalType": "struct VerdictMarket.Policy",
+       "name": "",
+       "type": "tuple"
+      }
+     ],
+     "stateMutability": "view",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "uint256",
+       "name": "hbar",
+       "type": "uint256"
+      },
+      {
+       "internalType": "uint256",
+       "name": "stable_",
+       "type": "uint256"
+      },
+      {
+       "internalType": "uint256",
+       "name": "startPrice",
+       "type": "uint256"
+      },
+      {
+       "internalType": "uint256",
+       "name": "minPrice",
+       "type": "uint256"
+      }
+     ],
+     "name": "drawdownBps",
+     "outputs": [
+      {
+       "internalType": "uint16",
+       "name": "",
+       "type": "uint16"
+      }
+     ],
+     "stateMutability": "view",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "uint256",
+       "name": "id",
+       "type": "uint256"
+      },
+      {
+       "internalType": "uint256",
+       "name": "minOut",
+       "type": "uint256"
+      }
+     ],
+     "name": "execute",
+     "outputs": [],
+     "stateMutability": "nonpayable",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "uint256",
+       "name": "id",
+       "type": "uint256"
+      }
+     ],
+     "name": "expire",
+     "outputs": [],
+     "stateMutability": "nonpayable",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "bool",
+       "name": "hbarToStable",
+       "type": "bool"
+      },
+      {
+       "internalType": "uint256",
+       "name": "amountIn",
+       "type": "uint256"
+      },
+      {
+       "internalType": "uint256",
+       "name": "minOut",
+       "type": "uint256"
+      },
+      {
+       "internalType": "bytes32",
+       "name": "actionHash",
+       "type": "bytes32"
+      }
+     ],
+     "name": "fastTrade",
+     "outputs": [
+      {
+       "internalType": "uint256",
+       "name": "out",
+       "type": "uint256"
+      }
+     ],
+     "stateMutability": "nonpayable",
+     "type": "function"
+    },
+    {
+     "inputs": [],
+     "name": "fastTradesInWindow",
+     "outputs": [
+      {
+       "internalType": "uint8",
+       "name": "",
+       "type": "uint8"
+      }
+     ],
+     "stateMutability": "view",
+     "type": "function"
+    },
+    {
+     "inputs": [],
+     "name": "fastWindowStart",
+     "outputs": [
+      {
+       "internalType": "uint64",
+       "name": "",
+       "type": "uint64"
+      }
+     ],
+     "stateMutability": "view",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "uint256",
+       "name": "id",
+       "type": "uint256"
+      },
+      {
+       "internalType": "uint16",
+       "name": "pBps",
+       "type": "uint16"
+      }
+     ],
+     "name": "forecast",
+     "outputs": [],
+     "stateMutability": "payable",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "uint256",
+       "name": "id",
+       "type": "uint256"
+      }
+     ],
+     "name": "getForecasts",
+     "outputs": [
+      {
+       "components": [
+        {
+         "internalType": "address",
+         "name": "forecaster",
+         "type": "address"
+        },
+        {
+         "internalType": "uint16",
+         "name": "pBps",
+         "type": "uint16"
+        },
+        {
+         "internalType": "uint16",
+         "name": "weightBps",
+         "type": "uint16"
+        },
+        {
+         "internalType": "bool",
+         "name": "claimed",
+         "type": "bool"
+        },
+        {
+         "internalType": "uint256",
+         "name": "stake",
+         "type": "uint256"
+        }
+       ],
+       "internalType": "struct VerdictMarket.Forecast[]",
+       "name": "",
+       "type": "tuple[]"
+      }
+     ],
+     "stateMutability": "view",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "uint256",
+       "name": "id",
+       "type": "uint256"
+      }
+     ],
+     "name": "getMarket",
+     "outputs": [
+      {
+       "components": [
+        {
+         "internalType": "address",
+         "name": "proposer",
+         "type": "address"
+        },
+        {
+         "internalType": "bool",
+         "name": "hbarToStable",
+         "type": "bool"
+        },
+        {
+         "internalType": "enum VerdictMarket.State",
+         "name": "state",
+         "type": "uint8"
+        },
+        {
+         "internalType": "uint16",
+         "name": "probBps",
+         "type": "uint16"
+        },
+        {
+         "internalType": "uint64",
+         "name": "closesAt",
+         "type": "uint64"
+        },
+        {
+         "internalType": "uint64",
+         "name": "executedAt",
+         "type": "uint64"
+        },
+        {
+         "internalType": "bytes32",
+         "name": "actionHash",
+         "type": "bytes32"
+        },
+        {
+         "internalType": "uint256",
+         "name": "maxAmountIn",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "subsidy",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "totalStake",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "weightedP",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "weightSum",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "amountIn",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "amountOut",
+         "type": "uint256"
+        }
+       ],
+       "internalType": "struct VerdictMarket.Market",
+       "name": "",
+       "type": "tuple"
+      }
+     ],
+     "stateMutability": "view",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "uint256",
+       "name": "id",
+       "type": "uint256"
+      }
+     ],
+     "name": "getOutcome",
+     "outputs": [
+      {
+       "components": [
+        {
+         "internalType": "uint256",
+         "name": "hbarAfter",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "stableAfter",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "startPrice",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "minPrice",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint16",
+         "name": "drawdownBps",
+         "type": "uint16"
+        },
+        {
+         "internalType": "bool",
+         "name": "withinBudget",
+         "type": "bool"
+        },
+        {
+         "internalType": "bool",
+         "name": "subsidyClaimed",
+         "type": "bool"
+        },
+        {
+         "internalType": "uint64",
+         "name": "hcsSeqFrom",
+         "type": "uint64"
+        },
+        {
+         "internalType": "uint64",
+         "name": "hcsSeqTo",
+         "type": "uint64"
+        },
+        {
+         "internalType": "uint256",
+         "name": "scoreSum",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "scorePool",
+         "type": "uint256"
+        }
+       ],
+       "internalType": "struct VerdictMarket.Outcome",
+       "name": "",
+       "type": "tuple"
+      }
+     ],
+     "stateMutability": "view",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "uint256",
+       "name": "id",
+       "type": "uint256"
+      }
+     ],
+     "name": "getPolicy",
+     "outputs": [
+      {
+       "components": [
+        {
+         "internalType": "uint16",
+         "name": "thresholdBps",
+         "type": "uint16"
+        },
+        {
+         "internalType": "uint16",
+         "name": "maxDrawdownBps",
+         "type": "uint16"
+        },
+        {
+         "internalType": "uint16",
+         "name": "kBps",
+         "type": "uint16"
+        },
+        {
+         "internalType": "uint8",
+         "name": "minForecasters",
+         "type": "uint8"
+        },
+        {
+         "internalType": "uint8",
+         "name": "maxForecasters",
+         "type": "uint8"
+        },
+        {
+         "internalType": "uint8",
+         "name": "fastLanePerDay",
+         "type": "uint8"
+        },
+        {
+         "internalType": "uint32",
+         "name": "forecastWindow",
+         "type": "uint32"
+        },
+        {
+         "internalType": "uint32",
+         "name": "horizon",
+         "type": "uint32"
+        },
+        {
+         "internalType": "uint32",
+         "name": "execWindow",
+         "type": "uint32"
+        },
+        {
+         "internalType": "uint32",
+         "name": "maxPriceAge",
+         "type": "uint32"
+        },
+        {
+         "internalType": "uint256",
+         "name": "minStake",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "minTotalStake",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "influenceCap",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "fastLaneHbar",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "fastLaneStable",
+         "type": "uint256"
+        }
+       ],
+       "internalType": "struct VerdictMarket.Policy",
+       "name": "",
+       "type": "tuple"
+      }
+     ],
+     "stateMutability": "view",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "address",
+       "name": "",
+       "type": "address"
+      }
+     ],
+     "name": "isOperator",
+     "outputs": [
+      {
+       "internalType": "bool",
+       "name": "",
+       "type": "bool"
+      }
+     ],
+     "stateMutability": "view",
+     "type": "function"
+    },
+    {
+     "inputs": [],
+     "name": "marketCount",
+     "outputs": [
+      {
+       "internalType": "uint256",
+       "name": "",
+       "type": "uint256"
+      }
+     ],
+     "stateMutability": "view",
+     "type": "function"
+    },
+    {
+     "inputs": [],
+     "name": "nativeUnit",
+     "outputs": [
+      {
+       "internalType": "uint256",
+       "name": "",
+       "type": "uint256"
+      }
+     ],
+     "stateMutability": "view",
+     "type": "function"
+    },
+    {
+     "inputs": [],
+     "name": "oracle",
+     "outputs": [
+      {
+       "internalType": "contract PriceOracle",
+       "name": "",
+       "type": "address"
+      }
+     ],
+     "stateMutability": "view",
+     "type": "function"
+    },
+    {
+     "inputs": [],
+     "name": "owner",
+     "outputs": [
+      {
+       "internalType": "address",
+       "name": "",
+       "type": "address"
+      }
+     ],
+     "stateMutability": "view",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "uint256",
+       "name": "id",
+       "type": "uint256"
+      },
+      {
+       "internalType": "address",
+       "name": "forecaster",
+       "type": "address"
+      }
+     ],
+     "name": "payoutOf",
+     "outputs": [
+      {
+       "internalType": "uint256",
+       "name": "",
+       "type": "uint256"
+      }
+     ],
+     "stateMutability": "view",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "uint256",
+       "name": "id",
+       "type": "uint256"
+      }
+     ],
+     "name": "probability",
+     "outputs": [
+      {
+       "internalType": "uint256",
+       "name": "",
+       "type": "uint256"
+      }
+     ],
+     "stateMutability": "view",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "bool",
+       "name": "hbarToStable",
+       "type": "bool"
+      },
+      {
+       "internalType": "uint256",
+       "name": "maxAmountIn",
+       "type": "uint256"
+      },
+      {
+       "internalType": "bytes32",
+       "name": "actionHash",
+       "type": "bytes32"
+      }
+     ],
+     "name": "propose",
+     "outputs": [
+      {
+       "internalType": "uint256",
+       "name": "id",
+       "type": "uint256"
+      }
+     ],
+     "stateMutability": "payable",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "uint256",
+       "name": "id",
+       "type": "uint256"
+      }
+     ],
+     "name": "reclaimSubsidy",
+     "outputs": [],
+     "stateMutability": "nonpayable",
+     "type": "function"
+    },
+    {
+     "inputs": [],
+     "name": "registry",
+     "outputs": [
+      {
+       "internalType": "contract ForecasterRegistry",
+       "name": "",
+       "type": "address"
+      }
+     ],
+     "stateMutability": "view",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "uint256",
+       "name": "id",
+       "type": "uint256"
+      },
+      {
+       "internalType": "uint256",
+       "name": "minPrice",
+       "type": "uint256"
+      },
+      {
+       "internalType": "uint64",
+       "name": "hcsSeqFrom",
+       "type": "uint64"
+      },
+      {
+       "internalType": "uint64",
+       "name": "hcsSeqTo",
+       "type": "uint64"
+      }
+     ],
+     "name": "resolve",
+     "outputs": [],
+     "stateMutability": "nonpayable",
+     "type": "function"
+    },
+    {
+     "inputs": [],
+     "name": "resolver",
+     "outputs": [
+      {
+       "internalType": "address",
+       "name": "",
+       "type": "address"
+      }
+     ],
+     "stateMutability": "view",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "uint256",
+       "name": "pBps",
+       "type": "uint256"
+      },
+      {
+       "internalType": "bool",
+       "name": "outcome",
+       "type": "bool"
+      }
+     ],
+     "name": "score",
+     "outputs": [
+      {
+       "internalType": "uint256",
+       "name": "",
+       "type": "uint256"
+      }
+     ],
+     "stateMutability": "pure",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "address",
+       "name": "operator_",
+       "type": "address"
+      },
+      {
+       "internalType": "bool",
+       "name": "allowed",
+       "type": "bool"
+      }
+     ],
+     "name": "setOperator",
+     "outputs": [],
+     "stateMutability": "nonpayable",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "components": [
+        {
+         "internalType": "uint16",
+         "name": "thresholdBps",
+         "type": "uint16"
+        },
+        {
+         "internalType": "uint16",
+         "name": "maxDrawdownBps",
+         "type": "uint16"
+        },
+        {
+         "internalType": "uint16",
+         "name": "kBps",
+         "type": "uint16"
+        },
+        {
+         "internalType": "uint8",
+         "name": "minForecasters",
+         "type": "uint8"
+        },
+        {
+         "internalType": "uint8",
+         "name": "maxForecasters",
+         "type": "uint8"
+        },
+        {
+         "internalType": "uint8",
+         "name": "fastLanePerDay",
+         "type": "uint8"
+        },
+        {
+         "internalType": "uint32",
+         "name": "forecastWindow",
+         "type": "uint32"
+        },
+        {
+         "internalType": "uint32",
+         "name": "horizon",
+         "type": "uint32"
+        },
+        {
+         "internalType": "uint32",
+         "name": "execWindow",
+         "type": "uint32"
+        },
+        {
+         "internalType": "uint32",
+         "name": "maxPriceAge",
+         "type": "uint32"
+        },
+        {
+         "internalType": "uint256",
+         "name": "minStake",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "minTotalStake",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "influenceCap",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "fastLaneHbar",
+         "type": "uint256"
+        },
+        {
+         "internalType": "uint256",
+         "name": "fastLaneStable",
+         "type": "uint256"
+        }
+       ],
+       "internalType": "struct VerdictMarket.Policy",
+       "name": "policy_",
+       "type": "tuple"
+      }
+     ],
+     "name": "setPolicy",
+     "outputs": [],
+     "stateMutability": "nonpayable",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "address",
+       "name": "resolver_",
+       "type": "address"
+      }
+     ],
+     "name": "setResolver",
+     "outputs": [],
+     "stateMutability": "nonpayable",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "uint256",
+       "name": "maxAmountIn",
+       "type": "uint256"
+      },
+      {
+       "internalType": "uint256",
+       "name": "pBps",
+       "type": "uint256"
+      },
+      {
+       "internalType": "uint256",
+       "name": "thresholdBps",
+       "type": "uint256"
+      }
+     ],
+     "name": "sizeFor",
+     "outputs": [
+      {
+       "internalType": "uint256",
+       "name": "",
+       "type": "uint256"
+      }
+     ],
+     "stateMutability": "pure",
+     "type": "function"
+    },
+    {
+     "inputs": [],
+     "name": "vault",
+     "outputs": [
+      {
+       "internalType": "contract IGuardedVault",
+       "name": "",
+       "type": "address"
+      }
+     ],
+     "stateMutability": "view",
+     "type": "function"
+    }
+   ],
+   "registry": [
+    {
+     "inputs": [
+      {
+       "components": [
+        {
+         "internalType": "uint32",
+         "name": "n0",
+         "type": "uint32"
+        },
+        {
+         "internalType": "uint16",
+         "name": "s0Bps",
+         "type": "uint16"
+        },
+        {
+         "internalType": "uint16",
+         "name": "cMinBps",
+         "type": "uint16"
+        }
+       ],
+       "internalType": "struct ForecasterRegistry.Prior",
+       "name": "prior_",
+       "type": "tuple"
+      }
+     ],
+     "stateMutability": "nonpayable",
+     "type": "constructor"
+    },
+    {
+     "inputs": [],
+     "name": "BadPrior",
+     "type": "error"
+    },
+    {
+     "inputs": [],
+     "name": "NotMarket",
+     "type": "error"
+    },
+    {
+     "inputs": [],
+     "name": "NotOwner",
+     "type": "error"
+    },
+    {
+     "anonymous": false,
+     "inputs": [
+      {
+       "indexed": true,
+       "internalType": "address",
+       "name": "market",
+       "type": "address"
+      },
+      {
+       "indexed": false,
+       "internalType": "bool",
+       "name": "allowed",
+       "type": "bool"
+      }
+     ],
+     "name": "MarketSet",
+     "type": "event"
+    },
+    {
+     "anonymous": false,
+     "inputs": [
+      {
+       "components": [
+        {
+         "internalType": "uint32",
+         "name": "n0",
+         "type": "uint32"
+        },
+        {
+         "internalType": "uint16",
+         "name": "s0Bps",
+         "type": "uint16"
+        },
+        {
+         "internalType": "uint16",
+         "name": "cMinBps",
+         "type": "uint16"
+        }
+       ],
+       "indexed": false,
+       "internalType": "struct ForecasterRegistry.Prior",
+       "name": "prior",
+       "type": "tuple"
+      }
+     ],
+     "name": "PriorSet",
+     "type": "event"
+    },
+    {
+     "anonymous": false,
+     "inputs": [
+      {
+       "indexed": true,
+       "internalType": "address",
+       "name": "forecaster",
+       "type": "address"
+      },
+      {
+       "indexed": false,
+       "internalType": "uint16",
+       "name": "pBps",
+       "type": "uint16"
+      },
+      {
+       "indexed": false,
+       "internalType": "bool",
+       "name": "outcome",
+       "type": "bool"
+      },
+      {
+       "indexed": false,
+       "internalType": "uint256",
+       "name": "brierBps",
+       "type": "uint256"
+      },
+      {
+       "indexed": false,
+       "internalType": "uint16",
+       "name": "newWeightBps",
+       "type": "uint16"
+      }
+     ],
+     "name": "Recorded",
+     "type": "event"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "address",
+       "name": "",
+       "type": "address"
+      }
+     ],
+     "name": "isMarket",
+     "outputs": [
+      {
+       "internalType": "bool",
+       "name": "",
+       "type": "bool"
+      }
+     ],
+     "stateMutability": "view",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "address",
+       "name": "forecaster",
+       "type": "address"
+      }
+     ],
+     "name": "meanBrier",
+     "outputs": [
+      {
+       "internalType": "uint256",
+       "name": "",
+       "type": "uint256"
+      }
+     ],
+     "stateMutability": "view",
+     "type": "function"
+    },
+    {
+     "inputs": [],
+     "name": "owner",
+     "outputs": [
+      {
+       "internalType": "address",
+       "name": "",
+       "type": "address"
+      }
+     ],
+     "stateMutability": "view",
+     "type": "function"
+    },
+    {
+     "inputs": [],
+     "name": "prior",
+     "outputs": [
+      {
+       "internalType": "uint32",
+       "name": "n0",
+       "type": "uint32"
+      },
+      {
+       "internalType": "uint16",
+       "name": "s0Bps",
+       "type": "uint16"
+      },
+      {
+       "internalType": "uint16",
+       "name": "cMinBps",
+       "type": "uint16"
+      }
+     ],
+     "stateMutability": "view",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "address",
+       "name": "forecaster",
+       "type": "address"
+      },
+      {
+       "internalType": "uint16",
+       "name": "pBps",
+       "type": "uint16"
+      },
+      {
+       "internalType": "bool",
+       "name": "outcome",
+       "type": "bool"
+      }
+     ],
+     "name": "record",
+     "outputs": [],
+     "stateMutability": "nonpayable",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "address",
+       "name": "",
+       "type": "address"
+      }
+     ],
+     "name": "records",
+     "outputs": [
+      {
+       "internalType": "uint32",
+       "name": "count",
+       "type": "uint32"
+      },
+      {
+       "internalType": "int256",
+       "name": "skillSum",
+       "type": "int256"
+      },
+      {
+       "internalType": "uint256",
+       "name": "brierSum",
+       "type": "uint256"
+      }
+     ],
+     "stateMutability": "view",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "address",
+       "name": "market",
+       "type": "address"
+      },
+      {
+       "internalType": "bool",
+       "name": "allowed",
+       "type": "bool"
+      }
+     ],
+     "name": "setMarket",
+     "outputs": [],
+     "stateMutability": "nonpayable",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "components": [
+        {
+         "internalType": "uint32",
+         "name": "n0",
+         "type": "uint32"
+        },
+        {
+         "internalType": "uint16",
+         "name": "s0Bps",
+         "type": "uint16"
+        },
+        {
+         "internalType": "uint16",
+         "name": "cMinBps",
+         "type": "uint16"
+        }
+       ],
+       "internalType": "struct ForecasterRegistry.Prior",
+       "name": "prior_",
+       "type": "tuple"
+      }
+     ],
+     "name": "setPrior",
+     "outputs": [],
+     "stateMutability": "nonpayable",
+     "type": "function"
+    },
+    {
+     "inputs": [
+      {
+       "internalType": "address",
+       "name": "forecaster",
+       "type": "address"
+      }
+     ],
+     "name": "weightOf",
+     "outputs": [
+      {
+       "internalType": "uint16",
+       "name": "",
+       "type": "uint16"
+      }
+     ],
+     "stateMutability": "view",
+     "type": "function"
+    }
+   ]
+  }
  }
 }

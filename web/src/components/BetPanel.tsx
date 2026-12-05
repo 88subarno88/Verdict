@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { contracts, State, type MarketView, type Policy } from "../lib/chain";
+import { aggregate, contracts, State, type MarketView, type Policy } from "../lib/chain";
 import { links } from "../lib/config";
-import { liveP, sizeShare } from "../lib/explain";
+import { liveP, shareFor } from "../lib/explain";
 import { payoutFor, previewPayout } from "../lib/payout";
 import { duration, hbar, pct } from "../lib/format";
 import { claim, connect, explainError, hasWallet, placeForecast } from "../lib/wallet";
@@ -20,12 +20,14 @@ export function BetPanel({ open, markets, policy, me, setMe, now, onDone }: Prop
   const [p, setP] = useState(80);
   const [stake, setStake] = useState("2");
   const [myWeight, setMyWeight] = useState<number | null>(null);
+  const [newcomer, setNewcomer] = useState(true);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string; tx?: string } | null>(null);
 
   useEffect(() => {
     if (!me) return;
     contracts.registry.weightOf(me).then((w: bigint) => setMyWeight(Number(w))).catch(() => setMyWeight(null));
+    contracts.registry.isNewcomer(me).then((n: boolean) => setNewcomer(n)).catch(() => setNewcomer(true));
   }, [me, markets]);
 
   const doConnect = async () => {
@@ -40,7 +42,7 @@ export function BetPanel({ open, markets, policy, me, setMe, now, onDone }: Prop
   const claimable = me
     ? markets.flatMap((m) =>
         m.forecasts
-          .filter((f) => f.forecaster.toLowerCase() === me.toLowerCase() && !f.claimed && (m.state === State.Resolved || m.state === State.Refunded))
+          .filter((f) => m.version === 2 && f.forecaster.toLowerCase() === me.toLowerCase() && !f.claimed && (m.state === State.Resolved || m.state === State.Refunded))
           .map((f) => ({ m, amount: payoutFor(m, f) ?? 0n })),
       )
     : [];
@@ -53,12 +55,12 @@ export function BetPanel({ open, markets, policy, me, setMe, now, onDone }: Prop
 
   let preview: { newP: number; within: bigint; breach: bigint; share: number } | null = null;
   if (open && stakeTb > 0n) {
-    const c = BigInt(myWeight ?? 1000);
     const counted = open.policy.influenceCap > 0n && stakeTb > open.policy.influenceCap ? open.policy.influenceCap : stakeTb;
-    const w = counted * c;
-    const newP = Number((open.weightedP + w * BigInt(pBps)) / (open.weightSum + w));
+    const mine = { pBps, weightBps: myWeight ?? 5000, counted, newcomer };
+    const agg = aggregate([...open.forecasts, mine], open.policy.newcomerShareBps);
+    const newP = agg.weightSum === 0n ? 0 : Number(agg.weightedP / agg.weightSum);
     const pay = previewPayout(open, pBps, stakeTb);
-    preview = { newP, ...pay, share: sizeShare(newP, open.policy.thresholdBps) };
+    preview = { newP, ...pay, share: shareFor(open, newP) };
   }
 
   const already = !!(open && me && open.forecasts.some((f) => f.forecaster.toLowerCase() === me.toLowerCase()));
@@ -126,8 +128,11 @@ export function BetPanel({ open, markets, policy, me, setMe, now, onDone }: Prop
             </div>
             {preview && (
               <dl className="kv">
-                <dt>Your calibration weight</dt>
-                <dd>{pct(myWeight ?? 1000, 0)}{myWeight === null ? " (new)" : ""}</dd>
+                <dt>Your track-record weight</dt>
+                <dd>
+                  {pct(myWeight ?? 5000, 0)}
+                  {newcomer ? " · newcomer" : ""}
+                </dd>
                 <dt>P now → with you</dt>
                 <dd>
                   {pct(liveP(open))} → <b>{pct(preview.newP)}</b>
@@ -155,8 +160,8 @@ export function BetPanel({ open, markets, policy, me, setMe, now, onDone }: Prop
               </button>
             )}
             <p className="small faint" style={{ marginTop: 8, marginBottom: 0 }}>
-              New forecasters start with a low weight that grows with a good Brier record, so a big stake from a newcomer moves P less than a track record does. If the trade is
-              blocked, every stake is refunded.
+              Newcomers together count for at most {pct(open.policy.newcomerShareBps, 0)} of P until they have a track record, so new wallets can't take over the vote. Approved or
+              blocked, the market is settled on what the full trade would have done: you can win by warning against a bad trade.
             </p>
           </>
         ) : (
@@ -177,7 +182,7 @@ export function BetPanel({ open, markets, policy, me, setMe, now, onDone }: Prop
           <div style={{ marginTop: 14 }}>
             <div className="small muted" style={{ marginBottom: 6 }}>Your payouts</div>
             {claimable.map(({ m, amount }) => (
-              <div key={m.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "4px 0" }}>
+              <div key={m.key} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "4px 0" }}>
                 <span className="num">
                   #{m.id} · {hbar(amount, 3)} HBAR
                 </span>

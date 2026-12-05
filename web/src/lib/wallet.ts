@@ -42,7 +42,7 @@ async function market() {
   return new Contract(CONFIG.market, CONFIG.abi.market as InterfaceAbi, signer);
 }
 
-/** Readable message for a revert (custom errors from VerdictMarket) or a wallet rejection. */
+/** Readable message for a revert (custom errors from VerdictMarketV2) or a wallet rejection. */
 export function explainError(e: any): string {
   if (e?.code === "ACTION_REJECTED" || e?.code === 4001) return "You rejected the transaction in your wallet.";
   const name: string | undefined = e?.revert?.name;
@@ -52,7 +52,7 @@ export function explainError(e: any): string {
     AlreadyForecast: "This address has already forecast on this market.",
     ProposerCannotForecast: "The proposer cannot forecast on its own proposal.",
     StakeTooSmall: "The stake is below the market's minimum.",
-    MarketFull: "This market has reached its maximum number of forecasters.",
+    BadProbability: "The probability must be between 0% and 100%.",
     NothingToClaim: "Nothing to claim for this address.",
   };
   if (name && known[name]) return known[name];

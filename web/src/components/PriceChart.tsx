@@ -9,7 +9,8 @@ const WINDOWS = ["Latest market", "6h", "24h", "All"] as const;
 
 /**
  * HBAR/USD from the keeper's HCS price samples: the same numbers resolution
- * uses. Each executed market's horizon is shaded by its outcome.
+ * uses. Each market's horizon (executed, or blocked and settled on the full
+ * hypothetical trade) is shaded by its outcome.
  * Opens on the latest executed market's horizon, where the samples matter.
  */
 export function PriceChart({ entries, markets, now }: { entries: Entry[]; markets: MarketView[]; now: number }) {
@@ -18,9 +19,9 @@ export function PriceChart({ entries, markets, now }: { entries: Entry[]; market
     () => entries.filter((e) => e.msg.k === "price" && typeof e.msg.usd === "number").map((e) => ({ t: e.at, p: e.msg.usd as number })),
     [entries],
   );
-  const latest = markets.find((m) => m.executedAt > 0 && m.state !== State.Refunded);
+  const latest = markets.find((m) => m.measureFrom > 0);
   let range: [number, number] = [-Infinity, Infinity];
-  if (win === "Latest market" && latest) range = [latest.executedAt - 1800, latest.executedAt + latest.policy.horizon + 1800];
+  if (win === "Latest market" && latest) range = [latest.measureFrom - 1800, latest.measureFrom + latest.policy.horizon + 1800];
   else if (win === "6h" || (win === "Latest market" && !latest)) range = [now - 6 * 3600, Infinity];
   else if (win === "24h") range = [now - 24 * 3600, Infinity];
   const pts = all.filter((x) => x.t >= range[0] && x.t <= range[1]);
@@ -66,7 +67,8 @@ export function PriceChart({ entries, markets, now }: { entries: Entry[]; market
   const tickLabel = (t: number) =>
     new Date(t * 1000).toLocaleString([], sameDay ? { hour: "2-digit", minute: "2-digit" } : { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
   const ticksX = [0, 0.25, 0.5, 0.75, 1].map((f) => t0 + f * (t1 - t0));
-  const executed = markets.filter((m) => m.executedAt > 0 && m.state !== State.Refunded);
+  // every market with a measured horizon: executed ones, and (v2) blocked ones settled counterfactually
+  const executed = markets.filter((m) => m.measureFrom > 0);
 
   return (
     <div className="chart">
@@ -86,19 +88,19 @@ export function PriceChart({ entries, markets, now }: { entries: Entry[]; market
           </text>
         ))}
         {executed.map((m) => {
-          const a = Math.max(m.executedAt, t0);
-          const b = Math.min(m.executedAt + m.policy.horizon, t1);
+          const a = Math.max(m.measureFrom, t0);
+          const b = Math.min(m.measureFrom + m.policy.horizon, t1);
           if (b <= t0 || a >= t1) return null;
           const tone =
-            m.state === State.Resolved ? (m.outcome.withinBudget ? "var(--green-bg)" : "var(--red-bg)") : "var(--blue-bg)";
+            m.state === State.Resolved ? (m.outcome.withinBudget ? "var(--green-bg)" : "var(--red-bg)") : m.approved ? "var(--blue-bg)" : "rgba(160,160,160,0.12)";
           return (
-            <g key={m.id}>
+            <g key={m.key}>
               <rect x={x(a)} y={PAD.t} width={Math.max(1, x(b) - x(a))} height={H - PAD.t - PAD.b} fill={tone} />
-              {m.executedAt >= t0 && (
+              {m.measureFrom >= t0 && (
                 <>
-                  <line x1={x(m.executedAt)} x2={x(m.executedAt)} y1={PAD.t} y2={H - PAD.b} stroke="var(--faint)" strokeDasharray="3 3" />
-                  <text x={x(m.executedAt) + 4} y={PAD.t + 11} fontSize="10" fill="var(--muted)">
-                    #{m.id}
+                  <line x1={x(m.measureFrom)} x2={x(m.measureFrom)} y1={PAD.t} y2={H - PAD.b} stroke="var(--faint)" strokeDasharray="3 3" />
+                  <text x={x(m.measureFrom) + 4} y={PAD.t + 11} fontSize="10" fill="var(--muted)">
+                    {m.label}{m.approved ? "" : " (blocked)"}
                   </text>
                 </>
               )}
@@ -115,7 +117,7 @@ export function PriceChart({ entries, markets, now }: { entries: Entry[]; market
         </span>
         <span>
           <i style={{ background: "var(--green-bg)", border: "1px solid var(--green)" }} />
-          horizon, within budget
+          horizon (the full trade), within budget
         </span>
         <span>
           <i style={{ background: "var(--red-bg)", border: "1px solid var(--red)" }} />
@@ -124,6 +126,10 @@ export function PriceChart({ entries, markets, now }: { entries: Entry[]; market
         <span>
           <i style={{ background: "var(--blue-bg)", border: "1px solid var(--blue)" }} />
           measuring
+        </span>
+        <span>
+          <i style={{ background: "rgba(160,160,160,0.12)", border: "1px solid var(--faint)" }} />
+          blocked, measuring the full trade anyway
         </span>
       </div>
     </div>

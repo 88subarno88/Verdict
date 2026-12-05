@@ -23,13 +23,13 @@ export function AgentFeed({ entries, now }: { entries: Entry[]; now: number }) {
             {items.map((e) => {
               const hold = e.msg.k === "strategy";
               return (
-                <li key={e.seq}>
+                <li key={`${e.v}-${e.seq}`}>
                   <div className="meta">
                     <span className={`chip ${hold ? "pending" : "open"}`} style={{ fontSize: 11 }}>
-                      {hold ? "hold" : `${e.msg.side} ≤ ${e.msg.amount} ${e.msg.side === "sell" ? "HBAR" : "USDC"} · #${e.msg.id}`}
+                      {hold ? "hold" : `${e.msg.side} ≤ ${e.msg.amount} ${e.msg.side === "sell" ? "HBAR" : "USDC"} · ${e.v === 1 ? "v1 " : ""}#${e.msg.id}`}
                     </span>
                     <span>{ago(e.at, now)}</span>
-                    <a href={links.message(e.seq)} target="_blank" rel="noreferrer">
+                    <a href={links.message(e.seq, e.topicId)} target="_blank" rel="noreferrer">
                       HCS #{e.seq}
                     </a>
                   </div>
@@ -56,11 +56,12 @@ function summary(m: Entry["msg"]): string {
     case "forecast":
       return `${id}${m.by} p=${(Number(m.p) / 100).toFixed(1)}% stake ${m.stake} HBAR`;
     case "decision":
+      if (m.refunded) return `${id}no quorum, refunded (${m.n} forecasts)`;
       return m.expired ? `${id}expired, refunded` : `${id}P=${(Number(m.P) / 100).toFixed(2)}% → ${m.approved ? "approved" : "blocked"}`;
     case "exec":
       return `${id}swap executed (${m.side})`;
     case "resolve":
-      return `${id}drawdown ${(Number(m.ddBps) / 100).toFixed(2)}% → ${m.within ? "within budget" : "BREACH"} (${m.samples} samples)`;
+      return `${id}${m.approved === false ? "blocked trade would have lost" : "drawdown"} ${(Number(m.ddBps) / 100).toFixed(2)}% → ${m.within ? "within budget" : "BREACH"} (${m.samples} samples)`;
     case "backfill":
       return `${id}gap filled from CoinGecko (${(m.pts as unknown[])?.length ?? 0} points)`;
     case "claim":
@@ -88,10 +89,10 @@ export function AuditFeed({ entries, now }: { entries: Entry[]; now: number }) {
       <div className="panel-b">
         <ul className="feed">
           {items.map((e) => (
-            <li key={e.seq}>
+            <li key={`${e.v}-${e.seq}`}>
               <div className="meta">
-                <a href={links.message(e.seq)} target="_blank" rel="noreferrer" className="num">
-                  #{e.seq}
+                <a href={links.message(e.seq, e.topicId)} target="_blank" rel="noreferrer" className="num">
+                  {e.v === 1 ? "v1 " : ""}#{e.seq}
                 </a>
                 <span className={`kind ${e.msg.k}`}>{e.msg.k}</span>
                 <span>{ago(e.at, now)}</span>

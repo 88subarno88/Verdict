@@ -19,6 +19,22 @@ const abi = (name: string) =>
 const dep = loadVerdict();
 const house: Record<string, string> = {};
 for (const r of ROLES) house[roleWallet(r).address] = r;
+house[roleWallet("guest").address] = "guest"; // the team's own test bettor: labelled as such, never as a human
+
+// cross-chain consumers, once their live demos have run (files written by the demo scripts)
+const readJson = (f: string) => {
+  const file = path.join(ROOT, "deployments", f);
+  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null;
+};
+const uni = readJson("unichainSepolia.json");
+const tachi = readJson("tachiSignet.json");
+const logLines = (f: string) => {
+  const file = path.join(ROOT, "deployments", f);
+  return fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+};
+
+const v1abi = (name: string) => JSON.parse(fs.readFileSync(path.join(ROOT, "deployments", "abi", `${name}V1.json`), "utf8"));
+const lg = dep.legacy;
 
 const out = {
   chainId: 296,
@@ -33,11 +49,24 @@ const out = {
   owner: (dep as Record<string, unknown>).owner ?? null,
   house,
   abi: {
-    market: abi("VerdictMarket"),
-    registry: abi("ForecasterRegistry"),
+    market: abi("VerdictMarketV2"),
+    registry: abi("ForecasterRegistryV2"),
     oracle: abi("PriceOracle"),
     vault: abi("GuardedVault"),
   },
+  crossChain: {
+    unichain: uni ? { hook: uni.hook, explorer: "https://sepolia.uniscan.xyz", runs: logLines("uniswap-log.jsonl").slice(-12) } : null,
+    tachi: tachi ? { vault: tachi.vault, explorer: "https://signet.tachibtcscan.com", runs: logLines("tachi-log.jsonl").slice(-12) } : null,
+  },
+  // v1 (Dec 3-5, markets #1-#7): read-only history, shown as "v1 #n"
+  legacy: lg
+    ? {
+        market: lg.market,
+        registry: lg.registry,
+        topicId: lg.topicId,
+        abi: { market: v1abi("VerdictMarket"), registry: v1abi("ForecasterRegistry") },
+      }
+    : null,
 };
 
 const file = path.join(ROOT, "web", "src", "generated", "contracts.json");
