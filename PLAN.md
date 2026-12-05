@@ -1,4 +1,4 @@
-# Verdict: plan (v2, 2026-12-01)
+# Verdict: plan (written 2026-12-01; architecture and maths updated for the v2 contracts on 2026-12-05)
 
 > **AI agents shouldn't be trusted, they should be *priced*.** Before a DeFi agent moves money,
 > independent forecasters (a volatility model, Claude analysts, humans) stake on whether the action
@@ -20,40 +20,39 @@ Targets (decided Dec 3; three sponsors, the maximum): **Hedera** *Smartest DeFi 
 | Agent Insure | pays out *after* a loss |
 | **Verdict** | prices the risk **before** the action. An attacker has to fool a market of independent forecasters, not one prompt. |
 
-## 2. Architecture
+## 2. Architecture (as built, v2)
 ```
-          ┌──────────── Laptop runner (Node/TS) ─────────────┐
- news +   │ Strategist (Claude Sonnet) ──proposes──┐          │
- prices ─▶│                                         ▼          │
-          │ Forecasters:  Quant (pure maths, no LLM)            │
-          │               Analyst (Claude Haiku, news)          │──▶ HCS topic (audit)
-          │               Contrarian (Claude Haiku)             │
-          │ Keeper: close → execute → resolve                    │
-          └──────┬───────────────────────────────────────────────┘
+          ┌──────────── Runner (Node/TS, the operator's machine) ───────────┐
+ CoinGecko│ Strategist (Claude Sonnet) ── propose(side, max, hash) ──┐       │
+ Binance ─▶ Forecasters: Quant (maths, no LLM)                        │       │
+ fapi     │              Analyst, Contrarian (Claude Haiku; BTC, funding,  │──▶ HCS topic (every step,
+          │              OI, time, proposal text; not σ)                  │      price samples, reasons)
+          │ Keeper: price → oracle · close · execute · resolve · record   │
+          │ Attester: signs approved markets as EIP-712 Verdicts          │
+          └──────┬────────────────────────────────────────────────────────┘
                  ▼ Hedera testnet (EVM, chainId 296)
-   VerdictMarket ──approval──▶ GuardedVault ──swap──▶ SaucerSwap V1 router
-        │                         ▲
-   ForecasterRegistry        PriceOracle (Pyth on Hedera if a testnet feed exists,
-   (calibration)               else a signed reporter + HCS; disclosed)
-                 └──signed Verdict attestation──┬─▶ Tachi (Signet EVM) VerdictGatedVault
-                                                └─▶ Uniswap v4 VerdictHook (testnet)
-   Web (Next.js): Trading Floor · decision cards · Bet · Simulator
+   VerdictMarketV2 (the vault's only agent) ──trade──▶ GuardedVault ──swap──▶ SaucerSwap V1
+        │   ▲                                   (hard limits stay on)
+        │   └── PriceOracle (CoinGecko via a reporter; each sample cited by HCS seq)
+        └── ForecasterRegistryV2 (consensus-relative track records, trusted list, newcomer status)
+   Verdict (chain, market, id, side, size, expiry, agent) ──┬─▶ Uniswap v4 VerdictHook (Unichain Sepolia)
+                                                            └─▶ Tachi VerdictGatedVault (Bitcoin signet EVM)
+   Web (Vite + React, static on Vercel): reads Hashio + mirror node; Bet button; never calls an LLM
 ```
 
 ### Contracts
-- **GuardedVault** (base, already built): HBAR + USDC (HTS), hard limits on per-trade size, rolling 24h cap, cooldown, and slippage against the on-chain quote; pause; agent/owner roles. *During the event:* add a `gate` so `execute(marketId)` only runs with an approved verdict, with the size set by the market.
-- **VerdictMarket**: `propose(actionHash, params, horizon, maxDD)` · `forecast(p, stake)` (humans use the same call) · `close` → `execute` | `refundAll` · `resolve(minPrice, hcsSeqRef)` · `claim`.
-- **ForecasterRegistry**: running Brier score per forecaster → calibration weight `c`. New forecasters start with a low `c`, which is the defence against a whale.
-- **PriceOracle**: Pyth or a signed reporter; every price sample is mirrored to HCS.
+- **GuardedVault** (the pre-hackathon base, unchanged): HBAR + USDC (HTS), per-trade cap, 24h cap, cooldown, slippage against the on-chain quote, pause, agent/owner roles. The market became its agent with `setAgent`, so the vault itself never changed.
+- **VerdictMarketV2**: `propose` · `forecast(id, p)` (humans use the same call) · `close` (fresh oracle price; snapshots the vault and the full hypothetical trade; approves, blocks or refunds) · `execute(id, minOut)` within `execWindow` · `resolve(id, minPrice, hcsSeqFrom, hcsSeqTo)` after the horizon, approved or blocked · `recordForecasts` (anyone) · `claim` · `abandon` (anyone, after `resolveGrace`) · `reclaimSubsidy` · `fastTrade` (small trades, limited per day).
+- **ForecasterRegistryV2**: `weight = clamp(s₀ + κ·Σ stake·(Brier(consensus) − Brier(p)) / (priorStake + Σ stake))`; a wallet is a newcomer until `veteranStake` of resolved stake, unless the owner trusts it.
+- **PriceOracle**: a reporter pushes CoinGecko prices; every sample is on HCS.
 
-### The maths
-- Aggregate: `P = Σ sᵢcᵢpᵢ / Σ sᵢcᵢ`. Requires a quorum: at least 2 forecasters and a minimum total stake.
-- Decide: if `P ≥ θ` (owner's risk slider), execute with `size = max·(P−θ)/(1−θ)`. Otherwise refund every stake.
-- Only executed actions are settled. This is the conditional (futarchy) part.
-- Settle (quadratic proper scoring rule): `scoreᵢ = 1 − (pᵢ − o)²` and `payoutᵢ = sᵢ·(1 + k·(scoreᵢ − stake-weighted mean score))` with k ≤ 1. Payouts add up exactly to the total staked and are never negative. A small owner subsidy per decision is split in proportion to stake × score.
-- Question: *"Does the vault stay within max drawdown X% over horizon H if this is executed?"* o = 1 if yes.
-- Quant forecaster (no LLM): EWMA volatility σ. The barrier is `b = S·(1 − X/exposure)`, and `P(breach) ≈ 2·Φ(ln(b/S)/(σ√H))`, so `p = 1 − P(breach)`.
-- Outcome check: the keeper samples the price into HCS. Resolution uses the lowest price in the window and cites the HCS sequence numbers.
+### The maths (v2)
+- Aggregate: `P = Σ wᵢpᵢ / Σ wᵢ` with `wᵢ = min(stakeᵢ, influenceCap) · cᵢ`; newcomers together are scaled down to at most `newcomerShareBps` of the total weight. Quorum: `minForecasters`, a minimum total stake, and some established weight.
+- Decide: `P ≤ θ` → blocked. Otherwise `size = max · min(1, (P − θ)/(fullSize − θ))`. With `derisk`, sells (which only lower HBAR exposure) run at full size given quorum.
+- Question: *"With the FULL proposed trade done at close, does the vault stay within max drawdown X% over H?"* Every market with quorum is settled, executed or not (counterfactual), so the forecast can't change its own outcome and blocks are scored too.
+- Settle: `scoreᵢ = 1 − (pᵢ − o)²`; `payoutᵢ = sᵢ·(1 + k·(scoreᵢ − Σ sⱼscoreⱼ / Σ sⱼ))` (Lambert et al.'s weighted-score wagering mechanism: strictly proper, budget-balanced, never negative for k ≤ 1) plus `subsidy · countedᵢ · scoreᵢ / Σ countedⱼ`.
+- Quant (no LLM): EWMA σ; barrier `b = S·(1 − X/exposure)`; `P(breach) = 2·Φ((ln(b/S) − β·σ·√Δt)/(σ√H))` (the discrete minimum sits further from the barrier) with β = 0.5826 (Broadie–Glasserman–Kou) for Δt = 120 s sampling; `p = 1 − P(breach)`, clamped to [0.01, 0.99].
+- Outcome check: the keeper samples the price into HCS every 2 minutes. Resolution uses the lowest price in [close, close + H] and cites the HCS sequence range; gaps are backfilled from CoinGecko and published first.
 
 ## 3. LLM = Claude Code headless (the user's subscription, not the API)
 `runner/llm.ts` → `decide(role, input, zodSchema, {model})`:
@@ -112,9 +111,10 @@ Targets (decided Dec 3; three sponsors, the maximum): **Hedera** *Smartest DeFi 
 6. The same verdict travels: the Uniswap hook and the Tachi vault each accept an approved action and reject an unapproved one.
 
 ## 7. Known limits (disclose them)
-- Trusted pieces: the oracle reporter, the keeper and the attestation signer.
-- Thin forecaster set (seeded by house agents; the market is open to anyone).
-- Selection bias: only executed actions are scored.
+- Trusted pieces: the oracle reporter, the keeper, the resolver and the attestation signer (one key today).
+- Thin forecaster set (seeded by house agents the owner marks as trusted; the market is open to anyone).
+- ~~Selection bias: only executed actions are scored.~~ Fixed in v2 by counterfactual settlement.
+- The drawdown ignores the trade's own price impact (the testnet pool is off-market).
 - The laptop runner: everything is recorded and the dashboard reads from HCS.
 - The testnet pool price is off-market; risk is measured with the oracle price.
 
