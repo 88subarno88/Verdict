@@ -219,40 +219,53 @@ export default function App() {
           )}
 
           {page === "live" && (
-            <>
-              <div className="cols">
-                <section className="panel" aria-labelledby="case-h">
-                  <div className="panel-h">
-                    <h3 id="case-h">The case for {featured ? `market ${featured.label}` : "the latest market"}</h3>
-                    <a className="small" href="#decisions">
-                      all decisions
-                    </a>
-                  </div>
-                  <div className="panel-b">
-                    {featured ? (
-                      <MarketDetail m={featured} entries={d.entries} me={me} now={now} gauge={false} />
-                    ) : d.loading ? (
-                      <div className="skeleton" style={{ height: 120 }} />
-                    ) : (
-                      <div className="empty">No markets yet.</div>
-                    )}
-                  </div>
-                </section>
-                <div className="stack-col">
-                  <BetPanel open={openMarket} markets={d.markets} policy={pol} me={me} setMe={setMe} now={now} onDone={d.refresh} />
-                  <AgentFeed entries={d.entries} now={now} />
-                </div>
-              </div>
-              <section className="panel" aria-labelledby="px-h">
+            <div className="live-grid">
+              <section className="panel g-case" aria-labelledby="case-h">
                 <div className="panel-h">
-                  <h3 id="px-h">HBAR price, from the keeper's samples on HCS</h3>
-                  <span className="small muted">shaded: each market's settlement hour</span>
+                  <h3 id="case-h">The case for {featured ? `market ${featured.label}` : "the latest market"}</h3>
                 </div>
                 <div className="panel-b">
-                  <PriceChart entries={d.entries} markets={d.markets} now={now} />
+                  {featured ? (
+                    <MarketDetail m={featured} entries={d.entries} me={me} now={now} gauge={false} />
+                  ) : d.loading ? (
+                    <div className="skeleton" style={{ height: 120 }} />
+                  ) : (
+                    <div className="empty">No markets yet.</div>
+                  )}
                 </div>
               </section>
-            </>
+              <div className="stack-col g-mid">
+                <section className="panel" aria-labelledby="px-h">
+                  <div className="panel-h">
+                    <h3 id="px-h">HBAR price, from the keeper's samples on HCS</h3>
+                    <span className="small muted">shaded: each market's settlement hour</span>
+                  </div>
+                  <div className="panel-b">
+                    <PriceChart entries={d.entries} markets={d.markets} now={now} />
+                  </div>
+                </section>
+                <section className="panel" aria-labelledby="rec-h">
+                  <div className="panel-h" style={{ paddingBottom: 12 }}>
+                    <h3 id="rec-h">Latest decisions</h3>
+                    <a className="small" href="#decisions">
+                      all {d.markets.length}
+                    </a>
+                  </div>
+                  {d.markets.slice(0, 6).map((m) => (
+                    <DecisionRow key={m.key} m={m} entries={d.entries} me={me} now={now} />
+                  ))}
+                  {d.loading && (
+                    <div className="panel-b">
+                      <div className="skeleton" style={{ height: 60 }} />
+                    </div>
+                  )}
+                </section>
+              </div>
+              <div className="stack-col g-side">
+                <BetPanel open={openMarket} markets={d.markets} policy={pol} me={me} setMe={setMe} now={now} onDone={d.refresh} />
+                <AgentFeed entries={d.entries} now={now} />
+              </div>
+            </div>
           )}
 
           {page === "decisions" && (
