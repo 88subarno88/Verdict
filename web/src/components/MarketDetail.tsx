@@ -156,7 +156,7 @@ function NaiveP({ m, P }: { m: MarketView; P: number }) {
   );
 }
 
-export function MarketDetail({ m, entries, me, now }: { m: MarketView; entries: Entry[]; me: string | null; now: number }) {
+export function MarketDetail({ m, entries, me, now, gauge = true }: { m: MarketView; entries: Entry[]; me: string | null; now: number; gauge?: boolean }) {
   const h = byMarket(entries, m);
   const v = verdictOf(m, h);
   const ver = verified(h.proposal, m);
@@ -180,9 +180,10 @@ export function MarketDetail({ m, entries, me, now }: { m: MarketView; entries: 
       </div>
 
       <Phases m={m} now={now} />
-      <Gauge m={m} />
+      {gauge && <Gauge m={m} />}
 
       {m.forecasts.length > 0 && (
+        <div className="scroll">
         <table className="fc">
           <thead>
             <tr>
@@ -224,6 +225,7 @@ export function MarketDetail({ m, entries, me, now }: { m: MarketView; entries: 
             })}
           </tbody>
         </table>
+        </div>
       )}
 
       <ol className="steps">

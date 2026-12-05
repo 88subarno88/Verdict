@@ -204,7 +204,7 @@ export function Backtest() {
         </div>
       </div>
 
-      <table className="tbl small" style={{ width: "100%" }}>
+      <div className="scroll"><table className="tbl small" style={{ width: "100%", minWidth: 560 }}>
         <thead>
           <tr>
             <th style={{ textAlign: "left" }} />
@@ -230,7 +230,7 @@ export function Backtest() {
             </tr>
           ))}
         </tbody>
-      </table>
+      </table></div>
       <p className="small muted" style={{ margin: "6px 0 0" }}>
         At the same trading volume, the gate has {pct0(r.ci.gateVsMatched.point)} fewer hours over budget ({range(r.ci.gateVsMatched)}).{" "}
         {r.ci.gateVsMatched.lo > 0
@@ -244,7 +244,7 @@ export function Backtest() {
       <div className="small muted" style={{ margin: "14px 0 6px" }}>
         Does it hold in each month? Three 30-day windows, each a fresh ${rep.params.startUsd} book.
       </div>
-      <table className="tbl small" style={{ width: "100%" }}>
+      <div className="scroll"><table className="tbl small" style={{ width: "100%", minWidth: 560 }}>
         <thead>
           <tr>
             <th style={{ textAlign: "left" }}>Window</th>
@@ -269,7 +269,7 @@ export function Backtest() {
             </tr>
           ))}
         </tbody>
-      </table>
+      </table></div>
 
       <div style={{ marginTop: 12 }}>
         <Curves run={r} />
@@ -278,7 +278,7 @@ export function Backtest() {
       <div className="small muted" style={{ margin: "12px 0 6px" }}>
         Is the Quant calibrated? Of the proposals it gave each forecast, how many really stayed within budget (whole trade, read from 5-minute lows). {r.decisions} proposals: {r.approved} ran in full, {r.trimmed} at a reduced size, {r.blocked} blocked.
       </div>
-      <table className="tbl small" style={{ width: "100%" }}>
+      <div className="scroll"><table className="tbl small" style={{ width: "100%", minWidth: 560 }}>
         <thead>
           <tr>
             <th style={{ textAlign: "left" }}>Quant's forecast</th>
@@ -301,7 +301,7 @@ export function Backtest() {
               </tr>
             ))}
         </tbody>
-      </table>
+      </table></div>
       {rep.llm && rep.llm.n > 0 && (
         <p className="small muted" style={{ marginTop: 10 }}>
           Claude Analyst on {rep.llm.n} anonymised decisions (price rebased to 1.00, no dates): Brier {rep.llm.brierAnalyst.toFixed(3)} vs the Quant's {rep.llm.brierQuant.toFixed(3)} on the same sample (lower is better; about a tie).
