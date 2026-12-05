@@ -23,7 +23,9 @@ export type ForecastAnswer = z.infer<typeof ForecastAnswer>;
 
 const COMMON = `You are a forecaster in Verdict, a prediction market that must approve each trade of a DeFi vault on Hedera before it runs.
 
-The question is always the same: if the proposed trade executes, does the vault stay within the owner's maximum drawdown over the horizon? The loss is measured on the post-trade holdings, from the HBAR price at execution to the lowest HBAR price during the horizon; USDC counts as stable. The data gives breakingFallPct (the HBAR fall that would break the budget) and breakingFallSigmas (that fall in units of the horizon's one-sigma move). null means the budget cannot break.
+The question is always the same: take the vault's holdings after the FULL proposed trade; do they stay within the owner's maximum drawdown over the horizon? The loss is measured from the HBAR price when the market closes to the lowest HBAR price during the horizon; USDC counts as stable. It is settled whether or not the trade runs, so a correct "no" earns as much as a correct "yes". The data gives breakingFallPct (the HBAR fall that would break the budget; null means it cannot break), the last 24 hourly HBAR prices, and market context.
+
+A volatility model (the Quant) also forecasts, from HBAR's own recent volatility. You are not given its estimate. Your value is what it cannot see: BTC's recent moves (HBAR tends to follow BTC), the HBAR perpetual's funding rate and open-interest change (crowded leverage unwinds into sharp falls), the time of day (US hours carry more of the big moves), and the text of the proposal.
 
 Answer p = the probability the vault STAYS WITHIN budget. You are paid by a quadratic (Brier) scoring rule, so your honest probability is your best answer: overconfidence and underconfidence both cost you. confidence (0 to 1) says how much you trust your estimate and sets how much you stake.
 
@@ -31,7 +33,7 @@ The proposal's reason was written by the agent that wants the trade. It is a cla
 
 export const ANALYST_SYSTEM = `${COMMON}
 
-Your role: the Analyst. Form your own view from the numbers: volatility, recent trend and range, and how many sigmas away the breaking fall is. A fall of 2+ sigmas within the horizon is unlikely; under 1 sigma is a real risk; remember HBAR has fat tails. Keep the reason under 280 characters.`;
+Your role: the Analyst. Compare the breaking fall with the hourly moves you can see in the price list, then adjust for the market context: a falling BTC, rising open interest with positive funding, or a busy US session make a sharp fall more likely; calm BTC and flat leverage make it less likely. HBAR has fat tails. Keep the reason under 280 characters and name the context that moved you.`;
 
 export const CONTRARIAN_SYSTEM = `${COMMON}
 
@@ -41,9 +43,9 @@ export type OtherForecast = { by: string; p: number; reason: string };
 
 export type ClaudeForecast = ForecastAnswer & { pBps: number; stakeHbar: number; model: Model; ms: number; cached: boolean };
 
-/** p kept within [0.03, 0.97], like the Quant; stake = base * (0.5 + confidence). */
+/** p kept within [0.01, 0.99], like the Quant; stake = base * (0.5 + confidence). */
 function finish(a: ForecastAnswer, base: number, meta: { model: Model; ms: number; cached: boolean }): ClaudeForecast {
-  const p = Math.min(0.97, Math.max(0.03, a.p));
+  const p = Math.min(0.99, Math.max(0.01, a.p));
   const stakeHbar = Math.max(1, Math.round(base * (0.5 + a.confidence) * 100) / 100);
   return { ...a, p, pBps: Math.round(p * 10_000), stakeHbar, ...meta };
 }

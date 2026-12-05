@@ -66,3 +66,56 @@ export function coverageGaps(start: number, end: number, times: number[], maxGap
 /** Oracle units: USDC (6 dp) per whole HBAR. */
 export const toOraclePrice = (usd: number) => BigInt(Math.round(usd * 1e6));
 export const fromOraclePrice = (units: bigint) => Number(units) / 1e6;
+
+/**
+ * Information the Quant does NOT use, for the Claude forecasters: BTC's recent
+ * moves (HBAR follows BTC with a short lag), the HBAR perpetual's funding rate and
+ * open-interest change on Binance (crowded longs unwind into sharp falls), and the
+ * time of day (US session hours carry more of the big moves). Every part is
+ * optional: a source that fails is left out rather than failing the forecast.
+ */
+export type MarketContext = {
+  btcChangePct?: { "1h": number; "6h": number; "24h": number };
+  hbarPerp?: { fundingRatePct: number; openInterestChange24hPct: number | null; markVsIndexPct: number };
+  utc: string; // e.g. "Fri 14:20 UTC"
+};
+
+const BINANCE_F = process.env.BINANCE_FAPI_URL || "https://fapi.binance.com";
+const r2 = (x: number) => Math.round(x * 100) / 100;
+
+export async function marketContext(nowSec = Math.floor(Date.now() / 1000)): Promise<MarketContext> {
+  const d = new Date(nowSec * 1000);
+  const out: MarketContext = {
+    utc: `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getUTCDay()]} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")} UTC`,
+  };
+  try {
+    const j = await getJson(`${CG}/coins/bitcoin/market_chart?vs_currency=usd&days=1`, 2);
+    const pts = (j.prices as [number, number][]).map(([ms, p]) => ({ t: ms / 1000, p }));
+    const last = pts.at(-1)!;
+    const at = (sec: number) => [...pts].reverse().find((x) => x.t <= last.t - sec)?.p ?? pts[0].p;
+    const ch = (sec: number) => r2((last.p / at(sec) - 1) * 100);
+    out.btcChangePct = { "1h": ch(3600), "6h": ch(6 * 3600), "24h": ch(24 * 3600 - 300) };
+  } catch {
+    // leave it out
+  }
+  try {
+    const prem = await getJson(`${BINANCE_F}/fapi/v1/premiumIndex?symbol=HBARUSDT`, 2);
+    let oiChange: number | null = null;
+    try {
+      const oi = (await getJson(`${BINANCE_F}/futures/data/openInterestHist?symbol=HBARUSDT&period=1h&limit=25`, 2)) as {
+        sumOpenInterest: string;
+      }[];
+      if (oi.length >= 2) oiChange = r2((Number(oi.at(-1)!.sumOpenInterest) / Number(oi[0].sumOpenInterest) - 1) * 100);
+    } catch {
+      // leave it out
+    }
+    out.hbarPerp = {
+      fundingRatePct: Math.round(Number(prem.lastFundingRate) * 1e6) / 1e4,
+      openInterestChange24hPct: oiChange,
+      markVsIndexPct: Math.round((Number(prem.markPrice) / Number(prem.indexPrice) - 1) * 1e6) / 1e4,
+    };
+  } catch {
+    // leave it out
+  }
+  return out;
+}

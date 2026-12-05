@@ -66,6 +66,36 @@ describe("Quant forecaster", () => {
     expect(mc).to.be.greaterThan(formula - 0.06);
   });
 
+  it("with prices sampled every dt (as the keeper resolves), the BGK-corrected formula matches Monte Carlo", () => {
+    // 1 h horizon sampled every 2 min = 30 samples; fine simulation grid inside each interval is not observed
+    const sigma = 0.012 / Math.sqrt(3600); // 1.2% per hour
+    const exposure = 0.8;
+    const X = 0.01; // breaks at a 1.25% fall, about 1 sigma
+    const H = 3600;
+    const dtSample = 120;
+    const continuous = breachProbability(exposure, X, sigma, H);
+    const corrected = breachProbability(exposure, X, sigma, H, dtSample);
+    const normal = rng(7);
+    const paths = 20000;
+    const samples = H / dtSample;
+    const barrier = Math.log(1 - X / exposure);
+    let hits = 0;
+    for (let i = 0; i < paths; i++) {
+      let x = 0;
+      for (let j = 0; j < samples; j++) {
+        x += sigma * Math.sqrt(dtSample) * normal();
+        if (x <= barrier) {
+          hits++;
+          break;
+        }
+      }
+    }
+    const mc = hits / paths;
+    expect(corrected).to.be.lessThan(continuous);
+    expect(Math.abs(mc - corrected)).to.be.lessThan(0.012); // the corrected formula is close
+    expect(continuous - mc).to.be.greaterThan(0.02); // the uncorrected one overstates the risk
+  });
+
   it("buying HBAR raises exposure and lowers p; selling does the opposite", () => {
     const vault = { hbar: 600, stable: 20 };
     const price = 0.05;

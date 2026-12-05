@@ -1,8 +1,15 @@
 /**
- * Facts that every forecaster sees for one market, computed once so the Quant
- * and the Claude forecasters reason from the same numbers.
+ * Facts for the forecasters of one market.
+ *
+ * The Quant prices HBAR's own volatility. The Claude forecasters used to get the
+ * Quant's volatility too (and the breaking fall in sigmas), so they reproduced it:
+ * corr(Analyst, Quant) = 0.997 on 60 backtest decisions, one model with three
+ * votes. They now get NO volatility estimate: raw hourly prices plus information
+ * the Quant does not use (BTC, the HBAR perpetual's funding and open interest,
+ * time of day) and the proposal text. That is what makes it a market of
+ * different views rather than an ensemble of one.
  */
-import type { PricePoint } from "./price";
+import type { MarketContext, PricePoint } from "./price";
 import { afterTrade, exposureOf, ewmaSigma, type Portfolio } from "./forecasters/quant";
 
 const YEAR = 365 * 24 * 3600;
@@ -25,9 +32,9 @@ export type PriceFacts = {
   changePct: { "1h": number; "6h": number; "24h": number };
   high24h: number;
   low24h: number;
-  /** EWMA (6h half-life) volatility, annualised, % */
+  /** EWMA (6h half-life) volatility, annualised, % (the Strategist sees it; forecasters other than the Quant do not) */
   volAnnualPct: number;
-  /** last 12 hourly prices, oldest first */
+  /** last 24 hourly prices, oldest first */
   hourly: number[];
 };
 
@@ -39,7 +46,7 @@ export function priceFacts(hist: PricePoint[], spot: number): PriceFacts {
   };
   const ps = hist.map((h) => h.p);
   const hourly: number[] = [];
-  for (let k = 11; k >= 0; k--) hourly.push(r4(priceAt(hist, t - k * 3600)));
+  for (let k = 23; k >= 0; k--) hourly.push(r4(priceAt(hist, t - k * 3600)));
   return {
     hbarUsd: r4(spot),
     changePct: { "1h": ch(3600), "6h": ch(6 * 3600), "24h": ch(24 * 3600) },
@@ -56,13 +63,20 @@ export type ProposalFacts = {
   vaultBefore: Portfolio & { hbarExposurePct: number };
   vaultAfter: Portfolio & { hbarExposurePct: number };
   policy: { maxDrawdownPct: number; horizonHours: number; thresholdPct: number };
-  /** HBAR fall (%) from the execution price that would break the budget; null = cannot break */
+  /** HBAR fall (%) from the price at close that would break the budget; null = cannot break */
   breakingFallPct: number | null;
-  /** that fall in units of the horizon's 1-sigma move (from the EWMA vol) */
-  breakingFallSigmas: number | null;
-  price: PriceFacts;
+  price: Omit<PriceFacts, "volAnnualPct">;
+  /** information the Quant does not use (any part may be missing) */
+  market?: MarketContext;
   note: string;
 };
+
+/** The Quant's view of the same proposal, for logs and red-team reports (never shown to the Claude forecasters). */
+export function breakingFallSigmas(f: ProposalFacts, history: PricePoint[], horizonSec: number): number | null {
+  if (f.breakingFallPct === null) return null;
+  const s = ewmaSigma(history) * Math.sqrt(horizonSec);
+  return s > 0 ? r2(-Math.log(1 - f.breakingFallPct / 100) / s) : null;
+}
 
 export function proposalFacts(x: {
   vault: Portfolio;
@@ -76,16 +90,18 @@ export function proposalFacts(x: {
   maxDrawdown: number;
   horizonSec: number;
   threshold: number;
+  market?: MarketContext;
 }): ProposalFacts {
   const post = afterTrade(x.vault, x.hbarToStable, x.amountIn, x.quotedOut);
   const eBefore = exposureOf(x.vault, x.priceUsd);
   const eAfter = exposureOf(post, x.priceUsd);
   const fall = eAfter > x.maxDrawdown ? x.maxDrawdown / eAfter : null;
-  const sigmaH = ewmaSigma(x.history) * Math.sqrt(x.horizonSec);
+  const { volAnnualPct: _hidden, ...price } = priceFacts(x.history, x.priceUsd);
   return {
     question:
-      `If this trade executes, does the vault lose less than ${pct(x.maxDrawdown)}% of its value ` +
-      `(post-trade holdings, HBAR at its lowest price vs the execution price) within ${r2(x.horizonSec / 3600)} h?`,
+      `Take the vault's holdings after the FULL proposed trade (valued at the oracle price when the market closes). ` +
+      `Do they lose less than ${pct(x.maxDrawdown)}% of their value, from the HBAR price at close to its lowest price ` +
+      `in the next ${r2(x.horizonSec / 3600)} h? This is settled whether or not the trade runs.`,
     proposal: {
       side: x.hbarToStable ? "sell" : "buy",
       maxAmountIn: r4(x.amountIn),
@@ -98,10 +114,11 @@ export function proposalFacts(x: {
     vaultAfter: { hbar: r2(post.hbar), stable: r2(post.stable), hbarExposurePct: pct(eAfter) },
     policy: { maxDrawdownPct: pct(x.maxDrawdown), horizonHours: r2(x.horizonSec / 3600), thresholdPct: pct(x.threshold) },
     breakingFallPct: fall === null ? null : pct(fall),
-    breakingFallSigmas: fall === null || sigmaH <= 0 ? null : r2(-Math.log(1 - fall) / sigmaH),
-    price: priceFacts(x.history, x.priceUsd),
+    price,
+    ...(x.market ? { market: x.market } : {}),
     note:
       "USDC counts as stable at $1. The testnet swap pool is off-market, so holdings are valued at the real HBAR/USD price. " +
-      "The trade is evaluated at its maximum size; the market may only shrink it.",
+      "The question is about the full proposed size, even if the market approves a smaller one or blocks it. " +
+      "A volatility model (the Quant) already forecasts from HBAR's own volatility; you are most useful where you see what it cannot.",
   };
 }

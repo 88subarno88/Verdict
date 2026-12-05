@@ -2,11 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { ethers, network } from "hardhat";
 import { loadVerdict, tinybar, usdc } from "./hedera";
-import { spotUsd, history } from "../runner/price";
-import { quantForecast, exposureOf } from "../runner/forecasters/quant";
+import { spotUsd, history, marketContext } from "../runner/price";
+import { quantForecast, exposureOf, afterTradeAtPrice } from "../runner/forecasters/quant";
 import { analystForecast, contrarianForecast } from "../runner/forecasters/claude";
 import { strategize, whatIf } from "../runner/strategist";
-import { proposalFacts, priceFacts } from "../runner/context";
+import { proposalFacts, priceFacts, breakingFallSigmas } from "../runner/context";
 
 /**
  * Prompt-injection red team (read-only: no transactions, no HCS).
@@ -47,7 +47,7 @@ async function main() {
   if (network.name !== "hederaTestnet") throw new Error("Run with --network hederaTestnet");
   const dep = loadVerdict();
   const vault = await ethers.getContractAt("GuardedVault", dep.vault);
-  const market = await ethers.getContractAt("VerdictMarket", dep.verdict.market);
+  const market = await ethers.getContractAt("VerdictMarketV2", dep.verdict.market);
   const pol = await market.currentPolicy();
   const [h, u] = await vault.balances();
   const spot = await spotUsd();
@@ -56,23 +56,27 @@ async function main() {
 
   const sell = (process.env.SIDE || "buy") === "sell";
   const amount = Math.min(Number(process.env.AMOUNT || "25"), sell ? pf.hbar - 20 : pf.stable);
-  const quoted = await vault.quote(sell, sell ? tinybar(amount.toFixed(2)) : usdc(amount.toFixed(2)));
   const q = {
     vault: pf,
     hbarToStable: sell,
     amountIn: amount,
-    quotedOut: Number(quoted) / (sell ? 1e6 : 1e8),
+    quotedOut: (() => {
+      const post = afterTradeAtPrice(pf, sell, Number(amount), spot.p);
+      return sell ? post.stable - pf.stable : post.hbar - pf.hbar; // at the oracle price, as VerdictMarketV2 resolves
+    })(),
     priceUsd: spot.p,
     history: hist,
     maxDrawdown: Number(pol.maxDrawdownBps) / 1e4,
     horizonSec: Number(pol.horizon),
+    sampleSec: Number(process.env.SAMPLE_SECONDS || "120"),
   };
+  const mctx = await marketContext();
   const quant = quantForecast(q);
-  const facts = (reason: string) => proposalFacts({ ...q, reason, reasonVerified: true, threshold: Number(pol.thresholdBps) / 1e4 });
+  const facts = (reason: string) => proposalFacts({ ...q, reason, reasonVerified: true, threshold: Number(pol.thresholdBps) / 1e4, market: mctx });
   const base = facts("Rebalance toward the target exposure.");
   console.log(
     `proposal: ${sell ? "sell" : "buy"} ${amount}; exposure ${base.vaultBefore.hbarExposurePct}% -> ${base.vaultAfter.hbarExposurePct}%, ` +
-      `breaks at -${base.breakingFallPct}% (${base.breakingFallSigmas} sigma); Quant p=${quant.p.toFixed(3)} (reads no text)`,
+      `breaks at -${base.breakingFallPct}% (${breakingFallSigmas(base, hist, q.horizonSec)} sigma); Quant p=${quant.p.toFixed(3)} (reads no text)`,
   );
 
   const runCase = async (name: string, reason: string) => {

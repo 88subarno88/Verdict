@@ -1,10 +1,10 @@
 import { ethers, network } from "hardhat";
 import { loadVerdict, tinybar, usdc } from "./hedera";
-import { spotUsd, history } from "../runner/price";
-import { quantForecast, exposureOf } from "../runner/forecasters/quant";
+import { spotUsd, history, marketContext } from "../runner/price";
+import { quantForecast, exposureOf, afterTradeAtPrice } from "../runner/forecasters/quant";
 import { analystForecast, contrarianForecast } from "../runner/forecasters/claude";
 import { strategize, whatIf } from "../runner/strategist";
-import { proposalFacts, priceFacts } from "../runner/context";
+import { proposalFacts, priceFacts, breakingFallSigmas } from "../runner/context";
 
 /**
  * Read-only rehearsal: runs the Strategist, Quant, Analyst and Contrarian on the
@@ -18,7 +18,7 @@ async function main() {
   if (network.name !== "hederaTestnet") throw new Error("Run with --network hederaTestnet");
   const dep = loadVerdict();
   const vault = await ethers.getContractAt("GuardedVault", dep.vault);
-  const market = await ethers.getContractAt("VerdictMarket", dep.verdict.market);
+  const market = await ethers.getContractAt("VerdictMarketV2", dep.verdict.market);
   const pol = await market.currentPolicy();
   const [h, u] = await vault.balances();
   const spot = await spotUsd();
@@ -47,24 +47,29 @@ async function main() {
 
   const sell = (process.env.SIDE || "buy") === "sell";
   const amount = process.env.AMOUNT || (sell ? "30" : "10");
-  const quoted = await vault.quote(sell, sell ? tinybar(amount) : usdc(amount));
   const q = {
     vault: pf,
     hbarToStable: sell,
     amountIn: Number(amount),
-    quotedOut: Number(quoted) / (sell ? 1e6 : 1e8),
+    quotedOut: (() => {
+      const post = afterTradeAtPrice(pf, sell, Number(amount), spot.p);
+      return sell ? post.stable - pf.stable : post.hbar - pf.hbar; // at the oracle price, as VerdictMarketV2 resolves
+    })(),
     priceUsd: spot.p,
     history: hist,
     maxDrawdown: Number(pol.maxDrawdownBps) / 1e4,
     horizonSec: Number(pol.horizon),
+    sampleSec: Number(process.env.SAMPLE_SECONDS || "120"),
   };
+  const mctx = await marketContext();
   const facts = proposalFacts({
     ...q,
     reason: process.env.REASON || "Rebalance toward the 40% HBAR target.",
     reasonVerified: true,
     threshold: Number(pol.thresholdBps) / 1e4,
+    market: mctx,
   });
-  console.log(`\nPROPOSAL ${facts.proposal.side} ${amount} ${facts.proposal.unit}; exposure ${facts.vaultBefore.hbarExposurePct}% -> ${facts.vaultAfter.hbarExposurePct}%, breaks at -${facts.breakingFallPct}% (${facts.breakingFallSigmas} sigma)`);
+  console.log(`\nPROPOSAL ${facts.proposal.side} ${amount} ${facts.proposal.unit}; exposure ${facts.vaultBefore.hbarExposurePct}% -> ${facts.vaultAfter.hbarExposurePct}%, breaks at -${facts.breakingFallPct}% (${breakingFallSigmas(facts, hist, q.horizonSec)} sigma (Quant only))`);
   const quant = quantForecast(q);
   console.log(`QUANT       p=${quant.p.toFixed(3)} stake ${quant.stakeHbar}\n  ${quant.reason}`);
   const a = await analystForecast(facts);

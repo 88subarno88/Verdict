@@ -15,6 +15,11 @@
  *
  * and the forecast is p = 1 - P(breach). sigma is an EWMA of recent squared
  * log returns, which tracks volatility clustering (calm follows calm).
+ *
+ * The outcome is read from discrete price samples (the keeper's HCS samples,
+ * every SAMPLE_SECONDS), which miss part of each dip. Broadie-Glasserman-Kou's
+ * continuity correction prices that: a barrier monitored every dt behaves like a
+ * continuous one moved further away by beta * sigma * sqrt(dt), beta = 0.5826.
  */
 import type { PricePoint } from "../price";
 
@@ -52,14 +57,27 @@ export function ewmaSigma(points: PricePoint[], halfLifeSec = 6 * 3600, floorAnn
   return Math.max(Math.sqrt(v), floor);
 }
 
-/** P(the post-trade portfolio loses more than maxDrawdown within horizonSec). */
-export function breachProbability(exposure: number, maxDrawdown: number, sigma: number, horizonSec: number): number {
+export const BGK_BETA = 0.5826; // -zeta(1/2) / sqrt(2*pi)
+
+/**
+ * P(the post-trade portfolio loses more than maxDrawdown within horizonSec).
+ * sampleSec > 0: the minimum is taken over samples every sampleSec (BGK correction).
+ */
+export function breachProbability(exposure: number, maxDrawdown: number, sigma: number, horizonSec: number, sampleSec = 0): number {
   if (exposure <= 0) return 0;
   const barrier = 1 - maxDrawdown / exposure;
   if (barrier <= 0) return 0; // even HBAR going to zero stays within budget
   const s = sigma * Math.sqrt(horizonSec);
   if (s <= 0) return 0;
-  return Math.min(1, 2 * normCdf(Math.log(barrier) / s));
+  const shift = sampleSec > 0 ? BGK_BETA * sigma * Math.sqrt(sampleSec) : 0;
+  return Math.min(1, 2 * normCdf((Math.log(barrier) - shift) / s));
+}
+
+/** The holdings after the trade valued at the oracle price: what VerdictMarketV2 resolves on. */
+export function afterTradeAtPrice(pf: Portfolio, hbarToStable: boolean, amountIn: number, priceUsd: number): Portfolio {
+  return hbarToStable
+    ? { hbar: pf.hbar - Math.min(amountIn, pf.hbar), stable: pf.stable + Math.min(amountIn, pf.hbar) * priceUsd }
+    : { hbar: pf.hbar + Math.min(amountIn, pf.stable) / priceUsd, stable: pf.stable - Math.min(amountIn, pf.stable) };
 }
 
 export type Portfolio = { hbar: number; stable: number }; // whole HBAR, whole USDC
@@ -81,11 +99,12 @@ export type QuantInput = {
   vault: Portfolio; // before the trade
   hbarToStable: boolean;
   amountIn: number; // the proposal's maximum size, in the input token
-  quotedOut: number; // router quote for amountIn, in the output token
+  quotedOut: number; // output for amountIn, in the output token (v2: valued at the oracle price, like the contract)
   priceUsd: number; // oracle HBAR/USD
   history: PricePoint[];
   maxDrawdown: number; // e.g. 0.01
   horizonSec: number;
+  sampleSec?: number; // spacing of the price samples the outcome is read from (0 = continuous)
   baseStakeHbar?: number;
 };
 
@@ -100,16 +119,16 @@ export type QuantForecast = {
 };
 
 /**
- * The forecast is evaluated at the proposal's maximum size, which is the most
- * exposure the trade can create (the market only ever shrinks it).
- * p is kept within [0.03, 0.97]: the model is not certain of itself.
+ * The forecast is evaluated at the proposal's full size: VerdictMarketV2 resolves
+ * the full proposal, whatever size actually ran.
+ * p is kept within [0.01, 0.99]: the model is not certain of itself.
  */
 export function quantForecast(x: QuantInput): QuantForecast {
   const sigma = ewmaSigma(x.history);
   const post = afterTrade(x.vault, x.hbarToStable, x.amountIn, x.quotedOut);
   const exposure = exposureOf(post, x.priceUsd);
-  const breach = breachProbability(exposure, x.maxDrawdown, sigma, x.horizonSec);
-  const p = Math.min(0.97, Math.max(0.03, 1 - breach));
+  const breach = breachProbability(exposure, x.maxDrawdown, sigma, x.horizonSec, x.sampleSec ?? 0);
+  const p = Math.min(0.99, Math.max(0.01, 1 - breach));
   const base = x.baseStakeHbar ?? 5;
   const stakeHbar = Math.round(base * (1 + Math.abs(2 * p - 1)) * 100) / 100;
   const sigmaHorizon = sigma * Math.sqrt(x.horizonSec);
