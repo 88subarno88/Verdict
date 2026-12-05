@@ -23,20 +23,31 @@
     "guest:bet": "hardhat run scripts/guest-bet.ts --network hederaTestnet",
     "redteam": "hardhat run scripts/redteam.ts --network hederaTestnet",
     "set:prior": "hardhat run scripts/set-prior.ts --network hederaTestnet",
-    "simulate": "ts-node scripts/simulate.ts"
+    "simulate": "ts-node scripts/simulate.ts",
+    "uniswap:demo": "hardhat run scripts/uniswap-demo.ts --network unichainSepolia",
+    "tachi:demo": "hardhat run scripts/tachi-demo.ts",
+    "plugin:demo": "ts-node scripts/plugin-demo.ts"
   },
   "license": "MIT",
   "devDependencies": {
     "@nomicfoundation/hardhat-toolbox": "^5.0.0",
     "@types/node": "^26.6.11",
+    "@uniswap/v4-core": "^1.0.2",
     "dotenv": "^18.0.10",
     "hardhat": "^2.30.0",
+    "solmate": "^6.8.0",
     "ts-node": "^10.9.2",
     "typescript": "~5.8"
   },
   "dependencies": {
+    "@hashgraph/hedera-agent-kit": "^4.2.0",
     "@hashgraph/sdk": "^2.81.0",
+    "@hiero-ledger/sdk": "^2.91.0",
+    "@noble/curves": "^2.4.0",
     "@openzeppelin/contracts": "^5.6.1",
+    "@tachibtc/tachi-sdk-ts": "^0.3.0",
+    "@tachibtc/taurus-vault-core": "^0.4.1",
+    "@tachibtc/taurus-wallet-aggregator": "^0.4.5",
     "zod": "^4.6.7"
   }
 }
